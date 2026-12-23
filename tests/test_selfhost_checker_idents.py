@@ -114,7 +114,9 @@ main = ():
     # Globals: initialized on demand, read marks, top-level order, decimals, paths.
     globals.push(Global(type = i32(T_INT), mod = 0, state = 0))
     g = globals.len() - 1
-    run(2, g, 2)
+    statement_watch.decimal_globals = 1
+    run(2, g)
+    statement_watch.decimal_globals = 0
     print("{globals[g].fn_accessed}:{global_read}")
     cx = 2
     globals.push(Global(type = i32(T_STR), mod = 3, state = 2, decl = i32(node(.vardecl))))

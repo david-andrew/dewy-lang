@@ -32,7 +32,13 @@ def driver_state(text, doubles):
                   lambda m: _from_driver(m.group(1), m.group(2).split(), doubles), text)
 
 
-DRIVER = PROPERTIES.split('main = ():')[0] + r'''
+# The declarations a Map's position is read from (test_selfhost_ownership_checks has whole nodes).
+NODES = '''struct Node:
+    pos: int = 0
+nodes: Node[] = [Node()]
+'''
+
+DRIVER = PROPERTIES.split('main = ():')[0] + NODES + r'''
 # (type constructors read these; the ownership leaves never build those types)
 T_BOOL = 0
 T_F32 = 0
@@ -59,6 +65,7 @@ T_VOID = 0
 secrets_seen = false
 values_any = false
 var_counter = 0
+pos_in_lib = (p: int) -> bool: true  # (every Map here is the library's)
 fns: FnInst[] = [FnInst()]
 ownership_decls: {int: int} = {}
 ownership_copies: {int: int} = {}

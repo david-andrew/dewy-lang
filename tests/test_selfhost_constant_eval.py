@@ -19,7 +19,8 @@ ERRORS = {1: "'missing' is not a compile-time constant",
 VALUES = [0, 1, 'a\0b', 0, 1, 0, 0, 1, 1, 5, 1, 6, 1, 12, 1, 0, 1, 1, 0,
           0, 3, 2, 2, -(1 << 63), (1 << 63)-1, -2, -(1 << 63), 0,
           -(1 << 63), 0, 1, 0, 42, 43, 43, 43, 43, 3, 4]
-EXPECTED = ''.join(f'true 0 {v}\n' if isinstance(v, str) else f'false {v} \n' for v in VALUES) + '7 302 304\n'
+# (the host is asked for the 7 checked expressions and for each of 6 literals past int64, stored negative)
+EXPECTED = ''.join(f'true 0 {v}\n' if isinstance(v, str) else f'false {v} \n' for v in VALUES) + '13 302 304\n'
 
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])

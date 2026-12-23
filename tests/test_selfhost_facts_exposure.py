@@ -115,7 +115,11 @@ main = ():
     if fact_own_local(p) or fact_own_local(g) or fact_own_local(PlaceIdentity()): exit(41)
     # A map actual changes once per visit, preserving the first same-event
     # prior even for duplicate actuals. A retained state must not change.
-    si = structs.len(); structs.push(StructInfo(name="Map"))
+    # (the library's Map: a program's own record of that name is no dictionary)
+    lib_dir = "/virtual/lib"; lib_root = "/virtual/lib/"
+    files.push(SrcFile(path="/virtual/lib/core/map.jo"))
+    nodes[10] = Node(kind=.struct_, pos=2 << 40)
+    si = structs.len(); structs.push(StructInfo(name="Map", decl=10))
     mt = types.len(); types.push(TypeInfo(kind=.struct_, st=i32(si)))
     locals[1] = Local(owner=1, flags=i32(LF_ADDR), type=i32(mt))
     nodes[4] = Node(kind=.ident, aux=i32(int(SK.local)), sym=1, type=i32(mt))

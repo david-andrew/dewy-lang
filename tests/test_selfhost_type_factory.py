@@ -124,6 +124,7 @@ int_intervals = (t: int) -> (bool, int[]):
     if types[t].st == 101: return (true, [-1000000000000000, 0])
     if types[t].st == 102: return (true, [])
     (false, [])
+is_map_type = (t: int) -> bool: structs[int(types[t].st)].decl != 94  # (94: a program's own Map)
 small_span = (lo: int, hi: int, limit: int) -> bool: lo >= -(1 << 40) and hi <= (1 << 40) and hi - lo <= limit
 dimension_str = (dim: int) -> str: "m{dim}"
 name_of = (id: int) -> str: names[id]

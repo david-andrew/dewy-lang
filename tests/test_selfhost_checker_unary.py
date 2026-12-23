@@ -23,6 +23,7 @@ check_expr = (n: int, expected: int) -> int:
         events.push("nested:{r.type}:{r.bypass}")
     last_checked = n
     int(nodes[n].type)
+xe_policy_hint = (e: int, hint: int, op: int) -> int: hint
 check_dotted = (n: int, expected: int) -> int:
     events.push("dotted:{n}:{expected}")
     T_STR

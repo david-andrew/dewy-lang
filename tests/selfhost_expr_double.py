@@ -17,6 +17,7 @@ check_expr_double=(host:ptr<CheckExprDouble>):>int64=>$unsafe {
     0
 }
 check_expr=(n:int64 expected:int64):>int64=>$unsafe {dbl_host[0].check(n expected)}
+xe_policy_hint=(e:int64 hint:int64 op:int64):>int64=>hint
 '''
 
 JO = r'''struct CheckExprDouble:

@@ -37,7 +37,7 @@ DRIVER = '''main = ():
     print("{frames[0].values[3]} {saved.values[3]} {frames[0].signal} {frames[0].result} {frames[0].depth} {places[200].path}")
 '''
 EXPECTED = (
-    "40 120 24 24\n"
+    "40 120 24 32\n"
     "0 8 16 24 32\n"
     "0 48 96 104 112\n"
     "0 8 16\n"

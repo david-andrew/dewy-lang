@@ -128,7 +128,8 @@ main = ():
     # bounded reads, scalar/text keys, arity, direct calls, and owner exclusion.
     si = structs.len(); mt = types.len(); ta = type_args.len()
     type_args.push(i32(T_STR)); type_args.push(i32(T_INT))
-    structs.push(StructInfo(name="Map", targs=i32(ta), ntargs=2, resolved=true))
+    # (the library's Map: a program's own record of that name is no dictionary)
+    structs.push(StructInfo(name="Map", decl=33, targs=i32(ta), ntargs=2, resolved=true))
     types.push(TypeInfo(kind=.struct_, st=i32(si)))
     locals[1] = Local(owner=1, type=i32(mt))
     nodes[30] = Node(kind=.ident, aux=i32(int(SK.local)), sym=1, type=i32(mt))
@@ -153,9 +154,9 @@ main = ():
     nodes[33].name = i32(intern("clear")); set_list(34, [32])
     type_args[ta] = i32(T_FLOAT)
     if fact_map_clear_call(34): exit(56)
-    type_args[ta] = i32(T_STR); structs[si].decl = 33; ownership_decls[33 * 4 + 1] = 1
+    type_args[ta] = i32(T_STR); ownership_decls[33 * 4 + 1] = 1
     if fact_map_clear_call(34): exit(57)
-    ownership_decls.clear(); structs[si].decl = 0
+    ownership_decls.clear()
     # Clear publishes zero length on a fresh value, retaining old snapshots.
     fact_terms = [FactTerm()]; s = FactState(); p = PlaceIdentity(.local, 1, 1)
     old = fact_new(s, FactBound(), FactTerm(type=mt)); fact_bind(s, p, old)

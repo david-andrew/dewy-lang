@@ -7,7 +7,7 @@ from tests.leaf_driver import isolated_source
 from tests.test_selfhost_type_properties import LAYOUT_JO
 
 from tests.support import ROOT, compiler  # noqa: F401
-from tests.test_selfhost_ownership_types import DRIVER as TYPES, STEMS as TYPE_STEMS, driver_state
+from tests.test_selfhost_ownership_types import DRIVER as TYPES, NODES, STEMS as TYPE_STEMS, driver_state
 from tests.selfhost_effect_double import moved_state_doubles, type_helpers_home
 from tests import leaf_oracle
 from tests.selfhost_kind_records import kind_double
@@ -20,7 +20,7 @@ STEMS = ('node_store', 'source_types') + TYPE_STEMS + ('ownership_checks',)
 # The intrinsic and conversion kinds the checks name, as the compiler declares them.
 EXPR_JO = {'expr.jo': {name: kind_double(name) for name in ('IN', 'CV')}}
 
-DRIVER = "use 'expr.jo'\n" + TYPES.split('\nmain = ():')[0] + r'''
+DRIVER = "use 'expr.jo'\n" + TYPES.split('\nmain = ():')[0].replace(NODES, '') + r'''
 nodes: Node[] = [Node()]
 lists: i32[]
 locals: Local[] = [Local()]
