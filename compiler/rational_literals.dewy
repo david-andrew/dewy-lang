@@ -9,7 +9,7 @@ from p"checks_builders.dewy" import (bc_field bc_ident bc_int)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"expr.dewy" import (decimal_cached_type rational_constants rational_shown word_rational_cached_type)
 from p"checker_state.dewy" import (fact_divisors)
-from p"node_store.dewy" import (Node node_sval node_with_fval)
+from p"node_store.dewy" import (Node node_fval node_sval node_with_fval)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"refine_rational.dewy" import (ref_rational_enable)
 from p"types.dewy" import (T_MATH_INT is_int prune telem types)
@@ -36,6 +36,15 @@ rational_literal_type=(@cached:int64 name:string pos:RationalWord):>RationalWord
 # which rounding its float64 again can miss.
 decimal_float_type=(n:RationalWord t:RationalWord):>void=>{
     if types[t].bits not=? 32 or node_sval(nodes[n].op_ext) =? 0 {return}
+    # Only a float64 midway between two float32s can miss: the decimal is on its side of any other.
+    # (0x1000_0000: such a one's low bits, from the smallest normal float32 up)
+    let x=node_fval(nodes[n].op_ext)
+    let low=(x transmute uint64) & uint64(0x1FFF_FFFF)
+    if x =? 0.0 or (abs(x) >=? 1.1754943508222875e-38 and low not=? 0x1000_0000) {
+        let near=float64(float32(x))
+        if near not=? x {nodes[n].op_ext=node_with_fval(nodes[n].op_ext near)}
+        return
+    }
     let text=join(split(name_of(RationalWord(node_sval(nodes[n].op_ext))) "_") "")
     let v=float32_of_text(text)
     if v =? none {return}
