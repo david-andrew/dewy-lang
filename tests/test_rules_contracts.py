@@ -147,6 +147,33 @@ REJECTED['absent_value_invariant'] = TABLE % 'r.parent[0]'
 REJECTED['absent_value_self_index'] = TABLE % 'if e is? none {return 0}\n    r.size[r.size[e]]'
 ACCEPTED['absent_value_invariant'] = TABLE % 'if e is? none {return 0}\n    r.parent[r.parent[e]]', '0\n1\n'
 
+# What a function's returns say of one member of its result (its length one less than an
+# argument's, an index into it) was stated of the argument whatever was returned.
+RESULT = '''Bad:type = [code:int64]
+f = (xs:array<int64>):>%s => {
+    if xs.length =? 0 {return %s}
+    %s
+}
+g = (xs:array<int64>):>int64 => {
+    let t = f(xs)
+    %s
+}
+main = () => {
+    let a:array<int64> = %s
+    printl(g(a))
+}
+'''
+FIND = 'loop i in [0..xs.length) {if xs[i] >? 3 {return i}}\n    Bad[1]'
+for name, ret, other, body, test, use, out in (
+    ('index', 'int64|Bad', 'Bad[2]', FIND, 't isnt? int64', 'xs[t]', '7\n'),
+    ('shorter', 'array<int64>|Bad', 'Bad[2]', 'xs[1..]', 't is? Bad', 'xs[t.length]', '7\n'),
+    ('tuple', '[int64 int64]|none', 'none', '[0 xs.length - 1]', 't is? none', 'xs[t[1]]', '7\n'),
+):
+    if name == 'index':
+        REJECTED[f'result_{name}'] = RESULT % (ret, other, body, f'if {test} {{return xs[0]}}\n    0', '[]')
+    REJECTED[f'result_{name}_unread'] = RESULT % (ret, other, body, f'let q = xs[0]\n    if {test} {{return 0}}\n    {use}', '[]')
+    ACCEPTED[f'result_{name}'] = RESULT % (ret, other, body, f'if {test} {{return 0}}\n    {use}', '[1 7]'), out
+
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):

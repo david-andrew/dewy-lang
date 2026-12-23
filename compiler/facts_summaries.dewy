@@ -16,7 +16,7 @@ from p"facts.dewy" import (FACT_CAP FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_
 from p"facts_slice_builder.dewy" import (fact_slice_prepare)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_slice_prep.dewy" import (fact_slice_push_children)
-from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_pair_key fact_place fact_project)
+from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_pair_key fact_place fact_payload fact_project)
 from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_compare_ref fact_distance fact_shortest)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max fact_length_strict)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
@@ -26,7 +26,8 @@ from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"directives.dewy" import (dir_assumed_bounds_any)
 from p"facts_forgets.dewy" import (fact_receiver_entry fact_receiver_begin fact_receiver_return fact_call_field_type fact_drop_pending fact_kept_field fact_field_mode)
 from p"facts_routes.dewy" import (fact_read fact_route fact_route_last)
-from p"facts_conditions.dewy" import (fact_implication fact_tag)
+from p"checker_tokens.dewy" import (Tok)
+from p"facts_conditions.dewy" import (fact_implication fact_payload_claim fact_tag)
 from p"facts_joins.dewy" import (fact_host_finite fact_hull fact_hull_type fact_join fact_join_take)
 from p"facts_library.dewy" import (fact_clamped fact_prelude_call)
 from p"facts_lent_fields.dewy" import (fact_lent_return lent_current lent_seen lent_verified)
@@ -53,7 +54,7 @@ from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_assume_e
 from p"type_ops.dewy" import (fixed_len)
 from p"util.dewy" import (pos_in_lib)
 from p"nd_contract_query.dewy" import (nd_call_callee nd_mutable_types nd_query_entry_contract)
-from p"refine_transfers.dewy" import (ref_holds_now)
+from p"refine_transfers.dewy" import (ref_holds_now ref_value)
 from p"effect_control.dewy" import (effects_demand)
 from p"refine_metadata.dewy" import (mut_lend_checks)
 
@@ -1967,48 +1968,54 @@ fact_guard_apply=(result:SummaryWord f:SummaryWord entry:array<int64> after:arra
         fact_set_bound(@s target FactBound(max(old.lo b.lo) min(old.hi b.hi) old.nz or b.nz))
     }
 }
+# Payload v of result's member `tag` against another value plus a constant, where the result
+# holds that member: one with another has no such value (`v.length = xs.length - 1` stated
+# outright would say xs is not empty). O(1).
+fact_payload_relates=(@s:FactState result:SummaryWord tag:SummaryWord v:SummaryWord op:Tok other:SummaryWord offset:SummaryWord=0):>void=>{
+    if other =? 0 or v =? 0 or tag <? 0 {return}
+    fact_payload_claim(@s result op v ref_value(RefTerm(2 0 offset=offset) 0 [other] T_INT @s) member=tag)
+}
 # A returned union's or optional's member, sized or an integer: what every
 # return holding it establishes, on the call's payload. O(1).
 fact_guard_result=(n:SummaryWord f:SummaryWord result:SummaryWord entry:array<int64> summary:FactSummary @s:FactState):>void=>$unsafe {
     let member=fact_guard_member(fact_type(SummaryWord(fns.ptr[f].ret)))
     if member[0] =? 0 or result =? 0 or not s.live {return}
-    let payload=fact_project(@s result (-4) false member[0])
+    let payload=fact_payload(@s result member[0])
     if payload =? 0 {return}
     if fact_guard_sized(member[0]) {
         let length=fact_project(@s payload (-1) false T_INT)
         let b=fact_bound_ref(@s length)
-        fact_set_bound(@s length FactBound(max(b.lo summary.length.lo) min(b.hi summary.length.hi)))
+        let held=FactBound(max(b.lo summary.length.lo) min(b.hi summary.length.hi))
+        # (no return holds this member: nothing to say of it)
+        if held.lo >? held.hi {return}
+        fact_set_bound(@s length held)
         if summary.same >=? 0 and summary.same <? entry.length and summary.same <? nkids(n) {
             let at=fact_type(ntype(kid(n summary.same)))
             let other=if tkind(at) =? 'fixed' {fact_constant(@s fixed_len(at))} else if fact_scalar(at) {fact_clamped(@s entry[summary.same] n)} else if fact_guard_sized(at) {fact_project(@s entry[summary.same] (-1) false T_INT)} else {0}
             if other not=? 0 {
-                let sdelta:SummaryWord=SummaryWord(summary.delta)
-                fact_difference(@s length other sdelta n)
-                fact_difference(@s other length (SummaryWord(0) - sdelta) n)
-                let o=fact_bound_ref(@s other)
-                b=fact_bound_ref(@s length)
-                let lo:SummaryWord=if o.lo >=? 0 and fact_add_fits(o.lo sdelta) {max(b.lo o.lo + sdelta)} else {b.lo}
-                let hi:SummaryWord=if o.hi <=? fact_length_max() and fact_add_fits(o.hi sdelta) {min(b.hi o.hi + sdelta)} else {b.hi}
-                fact_set_bound(@s length FactBound(lo hi))
+                fact_payload_relates(@s result member[1] length 'le' other offset=summary.delta)
+                fact_payload_relates(@s result member[1] length 'ge' other offset=summary.delta)
             }
         }
         return
     }
     let b=fact_bound_ref(@s payload)
     if not b.wide and not summary.value.wide {
-        fact_set_bound(@s payload FactBound(max(b.lo summary.value.lo) min(b.hi summary.value.hi) b.nz or summary.value.nz))
+        let held=FactBound(max(b.lo summary.value.lo) min(b.hi summary.value.hi) b.nz or summary.value.nz)
+        if held.lo >? held.hi {return}
+        fact_set_bound(@s payload held)
     }
     if summary.host {fact_terms[payload].type=T_INT}
     # Every returned payload is the by-value entry argument (result_param):
     # relate the two both ways. The argument was captured before call effects.
     let pi=summary.result_param
     if pi >=? 0 and pi <? entry.length and entry[pi] >? 0 {
-        fact_difference(@s payload entry[pi] 0 n)
-        fact_difference(@s entry[pi] payload 0 n)
+        fact_payload_relates(@s result member[1] payload 'le' entry[pi])
+        fact_payload_relates(@s result member[1] payload 'ge' entry[pi])
     }
     if summary.upper >=? 0 and summary.upper <? entry.length {
         let other=fact_summary_length(@s entry[summary.upper] summary.upper_field f summary.upper)
-        fact_difference(@s payload other summary.upper_delta n)
+        fact_payload_relates(@s result member[1] payload 'le' other offset=summary.upper_delta)
     }
     if summary.global_post >? 0 {
         let g=summary.global_post
@@ -2020,13 +2027,13 @@ fact_guard_result=(n:SummaryWord f:SummaryWord result:SummaryWord entry:array<in
             after=fact_new(@s FactBound() FactTerm(type=SummaryWord(globals.ptr[g].type)))
             fact_bind(@s place after)
         }
-        fact_difference(@s payload fact_project(@s after (-1) false T_INT) (-1) n)
+        fact_payload_relates(@s result member[1] payload 'lt' fact_project(@s after (-1) false T_INT))
     }
     if summary.post >=? 0 {
         let after=fact_summary_actual(n summary.post @s)
         if after not=? 0 {
             let length=fact_summary_length(@s after summary.post_field f summary.post)
-            fact_difference(@s payload length (-1) n)
+            fact_payload_relates(@s result member[1] payload 'lt' length)
         }
     }
 }
@@ -2060,7 +2067,7 @@ fact_summary_payload_publish=(f:SummaryWord result:SummaryWord entry:array<int64
     let selector=fact_project(@s result (-3) false T_INT)
     let b=fact_bound_ref(@s selector)
     fact_set_bound(@s selector FactBound(max(0 b.lo) min(1 b.hi)))
-    let value=fact_project(@s result (-4) false payload)
+    let value=fact_payload(@s result payload)
     s.conditional.push(ResultEvidence(selector 1 ref_intern(atoms) values fns.ptr[f].ptypes value payload))
 }
 # Apply returned record (or optional record) field bounds from a summary.
@@ -2140,7 +2147,7 @@ fact_summary_record_apply=(n:SummaryWord f:SummaryWord result:SummaryWord entry:
     let b=fact_bound_ref(@s selector)
     let last=if is_union(ret_t) {union_members(ret_t).length - 1} else {1}
     fact_set_bound(@s selector FactBound(max(0 b.lo) min(last b.hi)))
-    let payload=fact_project(@s result (-4) false rec_t)
+    let payload=fact_payload(@s result rec_t)
     s.conditional.push(ResultEvidence(selector tag ref_intern(atoms) values fns.ptr[f].ptypes payload rec_t))
 }
 # Apply returned positional tuple slot facts and cross-element relations.
@@ -2149,7 +2156,7 @@ fact_summary_tuple_apply=(n:SummaryWord f:SummaryWord result:SummaryWord ret_t:S
     let tup_info=fact_summary_tuple_type(ret_t)
     let tup_t=tup_info[0]
     if tup_t =? 0 or result =? 0 or not s.live {return}
-    let base=if tup_info[1] >=? 0 {fact_project(@s result (-4) false tup_t)} else {result}
+    let base=if tup_info[1] >=? 0 {fact_payload(@s result tup_t)} else {result}
     if base =? 0 {return}
     let si:SummaryWord=0
     loop si + 4 <? summary.tuple_slots.length {
@@ -2197,6 +2204,11 @@ fact_summary_tuple_apply=(n:SummaryWord f:SummaryWord result:SummaryWord ret_t:S
         # (kind 3: this call's argument for that parameter, its entry snapshot)
         let vb=if kb =? 3 {if sb <? entry.length and sb <? fns.ptr[f].params.length {fact_summary_length(@s entry[sb] 0 f sb)} else {0}} else {fact_tuple_slot_term(@s base tup_t kb sb axb)}
         if va =? 0 or vb =? 0 {continue}
+        if kb =? 3 and tup_info[1] >=? 0 {
+            fact_payload_relates(@s result tup_info[1] va 'le' vb offset=d)
+            if rel =? 0 {fact_payload_relates(@s result tup_info[1] va 'ge' vb offset=d)}
+            continue
+        }
         if rel =? 0 {
             fact_difference(@s va vb d n)
             fact_difference(@s vb va (-d) n)
