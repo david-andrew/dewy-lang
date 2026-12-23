@@ -186,6 +186,20 @@ main = () => { printl(g(%s)) }
 REJECTED['sum_empty'] = SUM % ('0', '', '5', '[] []')
 ACCEPTED['sum_limit'] = SUM.replace('xs:array<int64>', 'xs:array<int64 length =? 5>') % ('3', ' length =? 2', 'v', '[2 2] [1 2 3 4 5]'), '5\n'
 
+# A field's change was made in place, unchecked, where only a bound on elements was seen to name it:
+# an optional sibling's contract was not looked at.
+SPARE = '''R:type = [xs:array<int64> %sspare:%s length =? xs.length>|none]
+f = (@r:R x:int64) => {%s}
+main = () => {
+    let r = R[[1] %s]
+    f(@r 4)
+    if r.spare isnt? none and r.xs.length >? 1 {printl(r.spare[1])}
+}
+'''
+REJECTED['spare_links'] = SPARE % ('ls:array<addr<(<? xs.length)>> ', 'array<int64', 'r.xs.push(x)', '[0] [1]')
+REJECTED['spare_ids'] = SPARE % ('ids:dict<string addr<(<? xs.length)>> ', 'array<int64', 'r.xs.extend([x 2])', '["a" -> 0] [1]')
+ACCEPTED['spare_links'] = SPARE % ('ls:array<addr<(<? xs.length)>> ', 'array<int64', 'r = R[[x 5] [1] [6 7]]', '[0] [1]'), '7\n'
+
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
