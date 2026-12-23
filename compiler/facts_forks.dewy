@@ -5,7 +5,7 @@ from p"expression_types.dewy" import (ntype)
 from p"ast.dewy" import (NF_GENERIC has_flag kid nkids nodes)
 from p"check.dewy" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ASSIGNED LF_EXPOSED LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP fns locals)
 from p"effect_types.dewy" import (PlaceIdentity)
-from p"expr.dewy" import (CV)
+from p"expr.dewy" import (CV IN)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts.dewy" import (FACT_CAP FACT_CONTRACT FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_VALUE FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_SELF_BOUND FACT_SIB_BOUND FactDifference FactForkEntry FactKeyParam FactProjection FactState fact_covered fact_fork_entries fact_fork_nodes fact_key_names fact_key_params fact_name_parallel_arrays fact_owner fact_parallel_bounds fact_pending fact_policy fact_probe_on fact_query fact_speculating fact_summary_owner fact_validated)
@@ -82,8 +82,12 @@ let fact_key_lengths:dict<int64 FactBound>=[]
 let fact_regex_replace_groups:dict<int64 FactBound>=[]
 # Capture index of the searched string `s` inside `replace(s, r, (m) => ...)`, or -1.
 let fact_regex_replace_views:dict<int64 int64>=[]
+# A parallel range's body: how far its position is below each captured value (a: -1 for the
+# position), by the body's function.
+let fact_parallel_rows:dict<int64 array<FactDifference>>=[]
 fact_seed_reset=():>void=>{
     fact_key_records=[]
+    if fact_parallel_rows.length >? 0 {fact_parallel_rows=[]}
     if fact_key_lengths.length >? 0 {fact_key_lengths=[]}
     if fact_regex_replace_groups.length >? 0 {fact_regex_replace_groups=[]}
     if fact_regex_replace_views.length >? 0 {fact_regex_replace_views=[]}
@@ -214,7 +218,7 @@ fact_parallel_array=(n:ForkWord):>bool=>$unsafe {
 fact_parallel_range_source=(r:ForkWord):>bool=>$unsafe {
     nodes.ptr[r].kind =? 'call' and nkids(r) =? 5 and fact_library_call(r "__dewy_range")
 }
-# An endpoint read again for the range's positions: a literal, a name, a field of one or
+# An endpoint read again for the range's positions: a literal, a name, a field or the length of one or
 # plain arithmetic of those, `w * img.height` (reading it twice gives what the range
 # read), else 0.
 fact_parallel_endpoint=(e0:ForkWord):>ForkWord=>$unsafe {
@@ -229,6 +233,7 @@ fact_rereadable=(e:ForkWord depth:ForkWord):>bool=>$unsafe {
     let k=nodes.ptr[e].kind
     if k =? 'int_lit' or k =? 'ident' {return true}
     if k =? 'conv' or k =? 'field' {return fact_rereadable(ForkWord(nodes.ptr[e].a) depth + 1)}
+    if k =? 'intrinsic' {return nodes.ptr[e].aux =? int32(int64(IN.len)) and nkids(e) =? 1 and fact_rereadable(kid(e 0) depth + 1)}
     if k not=? 'binary' or nodes.ptr[e].aux not=? 0 {return false}
     let op=node_op(nodes.ptr[e].op_ext)
     # (Tok.plus 58, minus 59, star 60)
@@ -262,6 +267,33 @@ fact_parallel_range_bound=(r:ForkWord @s:FactState t:ForkWord):>FactBound=>$unsa
     }
     FactBound(max(lo domain.lo) min(hi domain.hi))
 }
+# A plain range's positions are below its last endpoint (at most it, inclusive), and so within
+# a known distance of each captured value that endpoint is: `[parallel i in [0..xs.length) xs[i]]`.
+# Another evaluation of the call keeps only what both give. O(captures).
+fact_parallel_rows_record=(n:ForkWord f:ForkWord @s:FactState):>void=>$unsafe {
+    let rows:array<FactDifference>=[]
+    let entry=fact_fork_entries.get(kid(n 1)) ?? FactForkEntry()
+    let r=kid(n 0)
+    let stepped=kid(r 3)
+    let inclusive=kid(r 4)
+    let last=if entry.values.length =? 0 {0} else {fact_parallel_endpoint(kid(r 2))}
+    if last not=? 0 and nodes.ptr[stepped].kind =? 'bool_lit' and nodes.ptr[stepped].ival =? 0 {
+        let top=fact_capture(last @s)
+        let k:ForkWord=if nodes.ptr[inclusive].kind =? 'bool_lit' and nodes.ptr[inclusive].ival =? 0 {-1} else {0}
+        fact_key_rows(@s top k entry @rows)
+    }
+    let previous=fact_parallel_rows.get(f)
+    if previous not=? none {
+        let kept:array<FactDifference>=[]
+        loop a in rows {
+            loop b in previous {
+                if a.b =? b.b {kept.push(FactDifference((-1) a.b max(a.limit b.limit)))}
+            }
+        }
+        rows=kept
+    }
+    fact_parallel_rows[f]=rows
+}
 fact_parallel_record=(n:ForkWord @s:FactState base:ForkWord):>void=>$unsafe {
     if fact_speculating not=? 0 or fact_summary_owner not=? 0 or not fact_parallel_array(n) {return}
     if fact_try_active {fact_try_aborted=true; return}
@@ -270,7 +302,10 @@ fact_parallel_record=(n:ForkWord @s:FactState base:ForkWord):>void=>$unsafe {
     let t=fact_type(ForkWord(locals.ptr[fns.ptr[f].params[0]].type))
     if not fact_scalar(t) or t =? T_U64 {return}
     let bound=fact_domain(t)
-    if tkind(fact_type(ntype(kid(n 0)))) not=? 'array' {bound=fact_parallel_range_bound(kid(n 0) @s t)}
+    if tkind(fact_type(ntype(kid(n 0)))) not=? 'array' {
+        bound=fact_parallel_range_bound(kid(n 0) @s t)
+        fact_parallel_rows_record(n f @s)
+    }
     else {
         let pi=fact_projection_find(s base FACT_ELEMENT_VALUE false)
         if pi >=? 0 {bound=fact_bound(s s.projections[pi].value)}
@@ -529,10 +564,11 @@ fact_key_rows=(@s:FactState top:ForkWord k:ForkWord entry:FactForkEntry @rows:ar
 fact_fork_seed=(f:ForkWord @s:FactState):>void=>$unsafe {
     if fns.ptr[f].kind not=? FK_LAMBDA and fns.ptr[f].kind not=? FK_GENERATOR {return}
     let bound=fact_parallel_bounds.get(f)
+    let position:ForkWord=0
     if bound not=? none {
         let l=fns.ptr[f].params[0]
-        let value=fact_new(@s bound FactTerm(type=T_INT))
-        fact_bind(@s PlaceIdentity('local' f l) value)
+        position=fact_new(@s bound FactTerm(type=T_INT))
+        fact_bind(@s PlaceIdentity('local' f l) position)
     }
     let entry=fact_fork_entries.get(ForkWord(fns.ptr[f].decl)) ?? FactForkEntry()
     let values:array<int64>=[]
@@ -566,6 +602,11 @@ fact_fork_seed=(f:ForkWord @s:FactState):>void=>$unsafe {
         else {fact_bind(@s p v)}
     }
     loop r in entry.rows {fact_difference(@s values[r.a] values[r.b] r.limit)}
+    if position not=? 0 and fact_parallel_rows.length >? 0 {
+        loop r in (fact_parallel_rows.get(f) ?? []) {
+            if r.b >=? 0 and r.b <? values.length {fact_difference(@s position values[r.b] r.limit)}
+        }
+    }
     # (a constant a contract names is the copy this closure captured: ref_capture_links)
     if ref_named_locals.length >? 0 and fns.ptr[f].caps.length >? 0 {ref_capture_links(f @s)}
     if fact_key_lengths.length >? 0 {

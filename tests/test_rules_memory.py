@@ -1342,6 +1342,47 @@ main = () => {
 }
 '''
 
+# compiler/facts_forks.dewy: a parallel range's positions are below the captured length (or name) its
+# end is; not below another array's, nor below a length that changed since.
+PROGRAMS += r'''
+### parallel-over-a-length = [1 2 3] [8 10] / [1 4 9 49 64] [1 2 3 7 8] / [1 1 4 1] [1 2 3 7 8] / [1 2 3 7 8] / [2 3 4 8] / [3 4 5]
+doubled = (xs:array<int64>) => [parallel i in [0..xs.length) xs[i] * 2]
+main = () => {
+  let lit = [1 2 3]
+  printl"{[parallel i in [0..lit.length) lit[i]]} {doubled([4 5])}"
+  let xs = [1 2 3 7]
+  xs.push(8)
+  let same = xs
+  let n = xs.length
+  printl"{[parallel i in [0..xs.length) xs[i] * same[i]]} {[parallel i in [0..n) xs[i]]}"
+  printl"{[parallel i in [1..xs.length) xs[i] - xs[i-1]]} {[parallel i in [0..xs.length-1] xs[i]]}"
+  loop k in [0..3) {
+    printl"{[parallel i in [0..xs.length) xs[i] + k]}"
+    if xs.length >? 0 { xs.pop(); }
+  }
+}
+### parallel-past-a-length ! cannot prove index is in bounds: `xs[i]` needs `xs.length >? i`
+main = () => {
+  let xs = [1 2 3]
+  printl"{[parallel i in [0..xs.length] xs[i]]}"
+}
+### parallel-over-another-length ! cannot prove index is in bounds: `xs[i]` needs `xs.length >? i`
+main = () => {
+  let xs = [1 2]
+  let ys = [1 2 3]
+  printl"{[parallel i in [0..ys.length) xs[i]]}"
+}
+### parallel-over-an-old-length ! cannot prove index is in bounds: `xs[i]` needs `xs.length >? i`
+main = () => {
+  let xs = [1 2 3]
+  let n = xs.length
+  loop k in [0..3) {
+    printl"{[parallel i in [0..n) xs[i] + k]}"
+    if xs.length >? 0 { xs.pop(); }
+  }
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
