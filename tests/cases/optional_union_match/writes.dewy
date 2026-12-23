@@ -1,0 +1,47 @@
+# A member given to a narrowed optional union, or to a field of one, is known from there on.
+Cat:type=[lives:int64]
+Dog:type=[tricks:int64]
+Pet:type=Cat | Dog | none
+Home:type=[pet:Pet]
+let kept:Pet=none
+pick=(k:int64):>Pet=>if k >? 3 {Cat[1]} else {Dog[k]}
+tested=(k:int64):>int64=>{
+    let pet=pick(k)
+    if pet is? Dog {pet=Cat[pet.tricks]; return pet.lives}
+    0
+}
+matched=(k:int64):>int64=>{
+    let pet=pick(k)
+    match pet {
+        <Dog> => {
+            pet=Cat[6]
+            loop i in [0..3) {pet=Cat[int64<overflow='wrap'>(pet.lives + i)]}
+            return pet.lives
+        }
+        _ => {}
+    }
+    0
+}
+number=(value:int64 | string | none):>int64=>{
+    let v=value
+    if v is? string {v=6; return v + 1}
+    0
+}
+main=()=>{
+    printl'{tested(1)} {tested(4)} {matched(2)} {matched(5)} {number("a")} {number(3)} {number(none)}'
+    let home=Home[none]
+    home.pet=Cat[5]
+    printl(home.pet.lives)
+    kept=Dog[4]
+    printl(kept.tricks)
+    home.pet=none
+    printl(home)
+    loop i in [0..3) {
+        home.pet=Cat[i]
+        let lives=home.pet.lives
+        home.pet=Dog[i]
+        let tricks:int64=home.pet.tricks
+        if i =? 1 {home.pet=none}
+        printl'{lives} {tricks} {home}'
+    }
+}

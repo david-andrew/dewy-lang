@@ -85,8 +85,11 @@ unnarrow_assign=(s:NarrowWriteWord):>void=>$unsafe {
     nodes.ptr[s].b=int32<overflow='wrap'>(rhs)
     add_flag(rhs NF_CHECKED)
     if not unnarrow_name(lhs l u head rhs rt) {return}
-    let flags=NarrowWriteWord(locals.ptr[u].flags)
-    if locals.ptr[u].owner =? ctxs.ptr[cx].inst and flags & (LF_ADDR | LF_ALIAS | LF_BYREF | LF_CAPTURE | LF_EXPOSED | LF_MUTPARAM | LF_SHARED) =? 0 and dewy_at(nodes.ptr[s].pos) and is_union(prune(NarrowWriteWord(locals.ptr[u].type))) {
+    # (an (A | B)? known to be present: the variable that holds it says whether it is private)
+    let held=u
+    if NarrowWriteWord(locals.ptr[u].flags) & LF_ALIAS not=? 0 and nodes.ptr[NarrowWriteWord(locals.ptr[u].alias)].kind =? 'unwrap' {held=max(narrowed_var(u) 0)}
+    let flags=NarrowWriteWord(locals.ptr[held].flags)
+    if held not=? 0 and locals.ptr[u].owner =? ctxs.ptr[cx].inst and flags & (LF_ADDR | LF_ALIAS | LF_BYREF | LF_CAPTURE | LF_EXPOSED | LF_MUTPARAM | LF_SHARED) =? 0 and dewy_at(nodes.ptr[s].pos) and is_union(prune(NarrowWriteWord(locals.ptr[u].type))) {
         ns_replacements[s]=u
     }
 }

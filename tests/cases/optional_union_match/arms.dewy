@@ -1,0 +1,66 @@
+# An arm of a match over an optional union narrows the variable, field or global it matches,
+# as an arm over a plain union does.
+Cat:type=[name:string lives:int64]
+Dog:type=[name:string tricks:array<string>]
+Bird:type=[song:string]
+Pet:type=Cat | Dog | Bird | none
+MaybeCat:type=Cat | none
+Home:type=[pet:Pet n:int64]
+let g:Pet=none
+show=(p:Pet):>string=>match p {
+    <Cat> => "cat {p.name} {p.lives}"
+    <Dog | Bird> => match p { <Dog> => "dog {p.name} {p.tricks}" <Bird> => "bird {p.song}" }
+    <none> => "nobody"
+}
+two=(p:Pet):>string=>match p {
+    <Cat> | <Dog> => "named {p.name}"
+    <Bird> | <none> => match p { <Bird> => "bird {p.song}" <none> => "nobody" }
+}
+rest=(p:Pet):>string=>match p {
+    <MaybeCat> => if p is? none {"nobody"} else {"cat {p.lives}"}
+    <Dog> => if p.tricks.length >? 0 {p.tricks[0]} else {"no tricks"}
+    _ => "bird {p.song}"
+}
+home=(h:Home):>string=>match h.pet {
+    <Cat> => {let c=h.pet; "home cat {h.pet.name} {c.lives + h.n}"}
+    <Dog> => "home dog {h.pet.tricks.length}"
+    <Bird | none> => match h.pet { <Bird> => h.pet.song <none> => "empty home" }
+}
+global=():>string=>match g {
+    <Cat> => g.name
+    <Dog> => "{g.tricks}"
+    <Bird> => g.song
+    <none> => "no g"
+}
+train=(@p:Pet):>void=>{
+    match p {
+        <Dog> => {p.tricks.push("sit"); p.name="good {p.name}"}
+        <Cat> => {p.lives-=1; if p.lives =? 0 {p=none}}
+        <Bird> => {p=Dog["was {p.song}" ["fly"]]}
+        <none> => {p=Cat["stray" 2]}
+    }
+}
+words=(v:int64 | string | bool | none):>string=>match v {
+    0 => "zero {v + 1}"
+    "quit" => "exit {v.length}"
+    true => "yes {not v}"
+    <int64> => "int {v * 2}"
+    <string> => "text {v}!"
+    <false> => "no"
+    <none> => "none"
+}
+later=(p:Pet):><():>string>=>match p {
+    <Dog> => () => "later {p.name}"
+    _ => () => "never"
+}
+main=()=>{
+    let pets:array<Pet>=[Cat["Tom" 9] Dog["Rex" ["roll"]] Bird["tweet"] none]
+    loop p in pets {
+        printl(show(p)); printl(two(p)); printl(rest(p)); printl(home(Home[p 3])); g=p; printl(global())
+        let q=p
+        loop _ in [0..3) {train(@q); printl(show(q))}
+        printl(show(p)); printl(later(p)())
+    }
+    let vs:array<int64 | string | bool | none>=[0 7 "quit" "stay" true false none]
+    loop v in vs {printl(words(v))}
+}

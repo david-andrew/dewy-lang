@@ -2,7 +2,7 @@ $runtime_checks
 from p"string_domains.dewy" import (string_set_tests)
 from p"optional_fill.dewy" import (opt_unwrap_alias)
 from p"checks_thin_expr.dewy" import (opt_rest_expr)
-from p"narrowing_checks.dewy" import (narrow_string_set opt_wild_narrow_path)
+from p"narrowing_checks.dewy" import (narrow_string_set opt_rest_of opt_wild_narrow_path)
 from p"checker_narrow_writes.dewy" import (narrow_store_register narrowed_var)
 from p"narrowing_lifetimes.dewy" import (narrow_made narrow_ran)
 from p"checker_scope_symbols.dewy" import (new_local new_sym position_guard_note push_scope_sym)
@@ -16,7 +16,7 @@ from p"checker_expr.dewy" import (lookup)
 from p"ast.dewy" import (NF_CHECKED add_flag mk nodes)
 from p"check.dewy" import (LF_ALIAS LF_UNNARROWED check_scopes ctxs cx game_lookup_ok locals syms)
 from p"expr.dewy" import (CV opt_rest_aliases path_narrows path_rooted_g path_rooted_l)
-from p"types.dewy" import (is_union prune telem tkind type_eq types union_members)
+from p"types.dewy" import (T_NONE is_union prune telem tkind type_eq types union_members)
 from p"util.dewy" import (files intern name_of)
 from p"node_store.dewy" import (node_op)
 
@@ -206,9 +206,34 @@ and_not_tests=(c:PathNarrowWord @out:array<int64>):>bool=>$unsafe {
     false
 }
 
+# The members of union u that ms names (by themselves or as u), where a value of the optional
+# u? is one of ms.
+opt_part_members=(u:int64 ms:array<int64>):>array<int64>=>$unsafe {
+    let part:array<int64>=[]
+    loop m in union_members(u) {
+        loop t in ms {
+            if type_eq(t m) or type_eq(t u) {part.push(m); break}
+        }
+    }
+    part
+}
+
 # from here on, union variable l is known to hold one of members ms: its name stands for that
 # member (one) or the smaller union of them (converted from the variable's value when used)
 narrow_local=(l:PathNarrowWord ms:array<int64> pos:PathNarrowWord):>void=>$unsafe {
+    let ut=prune(PathNarrowWord(locals.ptr[l].type))
+    if types.ptr[ut].kind =? 'opt' and is_union(telem(ut)) {
+        let part=opt_part_members(telem(ut) ms)
+        if part.length >? 0 {
+            let whole=part.length =? union_members(telem(ut)).length
+            if not ms.contains(T_NONE) {
+                let present=opt_unwrap_alias(l pos)
+                if not whole {narrow_local(present part pos)}
+            }
+            else if not whole {opt_rest_local(l part pos)}
+            return
+        }
+    }
     let root=mk_ident_local(l pos)
     if PathNarrowWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 {
         let a=PathNarrowWord(locals.ptr[l].alias)
@@ -371,7 +396,29 @@ narrow_expr=(root:int64 ms:array<int64> pos:int64 name:int64):>void=>$unsafe {
     if ms.length =? 0 {return}
     let e:PathNarrowWord=0
     let t:PathNarrowWord=0
-    if types.ptr[rt].kind =? 'opt' {
+    let part:array<int64>=[]
+    if types.ptr[rt].kind =? 'opt' and is_union(telem(rt)) {part=opt_part_members(telem(rt) ms)}
+    if part.length >? 0 {
+        # (an (A | B)? holding an A, or none or an A)
+        let whole=part.length =? union_members(telem(rt)).length
+        if ms.contains(T_NONE) {
+            if whole {return}
+            t=mk_opt(if part.length =? 1 {part[0]} else {mk_union(part)})
+            e=opt_rest_of(root part pos)
+        }
+        else {
+            e=mk('unwrap' pos)
+            t=telem(rt)
+            if not whole {
+                nodes[e].a=int32<overflow='wrap'>(root)
+                nodes[e].type=int32<overflow='wrap'>(t)
+                add_flag(e NF_CHECKED)
+                narrow_expr(e part pos name)
+                return
+            }
+        }
+    }
+    else if types.ptr[rt].kind =? 'opt' {
         if ms.length not=? 1 or not type_eq(ms[0] telem(rt)) {return}
         e=mk('unwrap' pos)
         t=telem(rt)
@@ -388,9 +435,11 @@ narrow_expr=(root:int64 ms:array<int64> pos:int64 name:int64):>void=>$unsafe {
         e=mk('conv' pos)
         nodes[e].aux = int32<overflow='wrap'>(int64(CV.union_))
     }
-    nodes[e].a = int32<overflow='wrap'>(root)
-    nodes[e].type = int32<overflow='wrap'>(t)
-    add_flag(e NF_CHECKED)
+    if nodes.ptr[e].kind not=? 'if_' {
+        nodes[e].a = int32<overflow='wrap'>(root)
+        nodes[e].type = int32<overflow='wrap'>(t)
+        add_flag(e NF_CHECKED)
+    }
     let nl=new_local(name t pos)
     locals[nl].flags = int32<overflow='wrap'>(LF_ALIAS)
     locals[nl].alias = int32<overflow='wrap'>(e)
@@ -443,7 +492,12 @@ narrow_opt_rest_by=(c:int64):>void=>$unsafe {
         opt_wild_narrow_path(x key ut excluded false pos)
         return
     }
-    # (x already narrowed so: narrow its variable, as narrow_local does)
+    opt_rest_local(l keep pos)
+}
+# From here on, l, an optional of a union, holds none or one of its members keep.
+opt_rest_local=(l0:PathNarrowWord keep:array<int64> pos:PathNarrowWord):>void=>$unsafe {
+    let l=l0
+    # (already narrowed so: narrow its variable, as narrow_local does)
     loop PathNarrowWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and opt_rest_aliases.has(PathNarrowWord(locals.ptr[l].alias)) {l=narrowed_var(l)}
     let inner=keep[0]
     if keep.length >? 1 {inner=mk_union(keep)}
