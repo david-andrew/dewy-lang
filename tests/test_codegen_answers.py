@@ -1,7 +1,8 @@
 """Programs whose compiled code once gave a wrong answer (tests/cases/codegen_answers), also in a
 debug build (-g), which the golden cases leave out.
 
-The causes were in integer_conversions, math_ops, opt_returns, x64_baseline and x64_emit."""
+The causes were in integer_conversions, math_ops, opt_returns, opt_rewrite, x64_baseline and
+x64_emit."""
 import subprocess
 from pathlib import Path
 
