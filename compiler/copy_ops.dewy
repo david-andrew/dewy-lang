@@ -595,6 +595,8 @@ let copy_call_gen:int32=0
 copy_local_tracked=(l:CopyWord):>bool=>$unsafe {
     not copy_track_on or (l >=? 0 and l <? copy_track_gen.length and copy_track_gen.ptr[l] =? copy_track_cur)
 }
+# The local a name reads: for one narrowed from an owner's union or optional, that owner.
+copy_named_local=(l:CopyWord):>CopyWord=>if copy_parts {CopyWord(copy_part_roots.get(l) ?? l)} else {l}
 copy_mentions_call=(n:CopyWord g_seen:int32 g_here:int32 seen_p:ptr<int32> here_p:ptr<int32> @live:dict<int64 bool>):>void=>$unsafe {
     if n =? 0 {return}
     let k=nodes.ptr[n].kind
@@ -602,7 +604,7 @@ copy_mentions_call=(n:CopyWord g_seen:int32 g_here:int32 seen_p:ptr<int32> here_
         let f=CopyWord(nodes.ptr[n].sym)
         if k =? 'lambda' and has_flag(n NF_GENERIC) {f=poly_families[CopyWord(nodes.ptr[n].aux)].envfn}
         loop cap in fns.ptr[f].caps {
-            let l=int64(cap.outer)
+            let l=copy_named_local(int64(cap.outer))
             if not copy_local_tracked(l) {continue}
             if here_p[l] not=? g_here {
                 here_p[l]=g_here
@@ -612,7 +614,7 @@ copy_mentions_call=(n:CopyWord g_seen:int32 g_here:int32 seen_p:ptr<int32> here_
         return
     }
     if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
-        let l=CopyWord(nodes.ptr[n].sym)
+        let l=copy_named_local(CopyWord(nodes.ptr[n].sym))
         if copy_local_tracked(l) and here_p[l] not=? g_here {
             here_p[l]=g_here
             if seen_p[l] =? g_seen {live[l]=true} else {seen_p[l]=g_seen}
@@ -638,13 +640,13 @@ copy_mentions=(n:CopyWord @live:dict<int64 bool>):>void=>$unsafe {
         let f=CopyWord(nodes.ptr[n].sym)
         if k =? 'lambda' and has_flag(n NF_GENERIC) {f=poly_families[CopyWord(nodes.ptr[n].aux)].envfn}
         loop cap in fns.ptr[f].caps {
-            let l=int64(cap.outer)
+            let l=copy_named_local(int64(cap.outer))
             if copy_local_tracked(l) {live[l]=true}
         }
         return
     }
     if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
-        let l=CopyWord(nodes.ptr[n].sym)
+        let l=copy_named_local(CopyWord(nodes.ptr[n].sym))
         if copy_local_tracked(l) {live[l]=true}
         return
     }

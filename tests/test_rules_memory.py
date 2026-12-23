@@ -1044,6 +1044,22 @@ main = () => {
 }
 '''
 
+# A narrowed name stands for the owner it narrows: one a loop reads each turn is not moved in it
+# (compiler/copy_ops.dewy).
+PROGRAMS += (r'''
+### move-of-a-narrowed-owner = 1 1 / 1 1 / 1 1 / 1 1 / 0 0
+use = (o:O):>int64 => {let q = o; q.id}
+run = ():>void => {
+    let v:O? = mk(1)
+    if v is? none {return}
+    let w:O|string|int64 = mk(2)
+    if w is? string {return}
+    loop i in [0..2) {match w {m:O => {} _ => {}}}
+    loop i in [0..2) {printl("{use(v)} {v.id}")}
+    loop i in [0..2) {let f = ():>int64 => use(v); if f() not=? 1 {printl("bad")}}
+}
+''').replace('run = ', OWNER + 'run = ')
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
