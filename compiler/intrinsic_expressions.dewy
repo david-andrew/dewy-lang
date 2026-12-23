@@ -162,24 +162,66 @@ shaped_row_arguments=(n:int64 decl:int64 @args:array<int64>):>void=>$unsafe {
         loop j in [0..nkids(n)) {if kid(n j) =? arg {set_kid(n j built)}}
     }
 }
-# `let g:array<1|2 length=[2 3]> = zeros(2 3)`: zeros fills with 0, ones with 1. A cell
-# type whose contract refutes that value is reported at this call, not inside the
-# library's fill. O(atoms of the cell type).
-fill_value_check=(n:int64 expected:int64 written:int64 ones:bool):>void=>$unsafe {
+# Whether the value that zeroed storage reads as belongs to t: 0 in a refined integer, every
+# element or field of one that holds others, and the first case of a union. A function has none.
+# An empty array or `none` makes no element. `defaults` when fields take their declared defaults
+# instead (the library's `z: T`). O(t's parts).
+zero_value_meets=(t0:int64 defaults:bool @seen:array<int64>):>bool=>$unsafe {
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    if k =? 'refined' {return is_int(representation_type(t)) and ref_constant_meets(t 0) =? 1}
+    if k =? 'fn_' or k =? 'callable' {return false}
+    if k =? 'fixed' or k =? 'box' {return zero_value_meets(int64(types.ptr[t].elem) defaults @seen)}
+    if k =? 'tuple' {
+        loop i in [0..int64(types.ptr[t].nargs)) {
+            if not zero_value_meets(targ(t i) defaults @seen) {return false}
+        }
+        return true
+    }
+    if k not=? 'struct_' and k not=? 'enum_' or seen.contains(t) {return true}
+    seen.push(t)
+    let si=int64(types.ptr[t].st)
+    check_struct_fields(si)
+    let first=int64(structs.ptr[si].fields)
+    let count=int64(structs.ptr[si].nfields)
+    if k =? 'enum_' {
+        if structs.ptr[si].nvariants <=? 0 {return true}
+        let v=int64(structs.ptr[si].variants)
+        first=int64(variants.ptr[v].fields)
+        count=int64(variants.ptr[v].nfields)
+    }
+    loop i in [first..first + count) {
+        if defaults and fields.ptr[i].defval not=? 0 {continue}
+        if not zero_value_meets(int64(fields.ptr[i].type) defaults @seen) {return false}
+    }
+    true
+}
+# `let g:array<1|2 length=[2 3]> = zeros(2 3)`: zeros fills with 0, ones with 1, and with the
+# zero of a cell that is no number, `zeros<Point>(3)`. A cell type that does not hold that value
+# is reported at this call, not inside the library's fill. O(the cell type's parts).
+fill_value_check=(n:int64 decl:int64 expected:int64 written:int64 ones:bool):>void=>$unsafe {
     let cell:int64=written
     if cell =? 0 {
         if expected =? 0 {return}
         let ex=representation_type(expected)
-        if not is_nd(ex) {return}
-        cell=nd_elem(ex)
+        if is_nd(ex) {cell=nd_elem(ex)}
+        else if types.ptr[ex].kind =? 'array' {cell=int64(types.ptr[ex].elem)}
+        else {return}
     }
     cell=prune(cell)
-    if types.ptr[cell].kind not=? 'refined' or not is_int(representation_type(cell)) {return}
-    let value=if ones {1} else {0}
-    if ref_constant_meets(cell value) not=? 0 {return}
     let name=if ones {"ones"} else {"zeros"}
-    err_notes.push([(-1) "help: fill the grid with a value the cells can hold, as in `fill(v h w)`, or give the cells a type that includes {value}"])
-    fatal(nodes.ptr[n].pos "{name} fills every cell with {value}, which `{dt(cell)}` does not include")
+    if types.ptr[cell].kind =? 'refined' and is_int(representation_type(cell)) {
+        let value=if ones {1} else {0}
+        if ref_constant_meets(cell value) not=? 0 {return}
+        err_notes.push([(-1) "help: fill the grid with a value the cells can hold, as in `fill(v h w)`, or give the cells a type that includes {value}"])
+        fatal(nodes.ptr[n].pos "{name} fills every cell with {value}, which `{dt(cell)}` does not include")
+    }
+    if ones or files.ptr[pos_file(nodes.ptr[decl].pos)].path not=? "{lib_dir}/prelude/nd.dewy" {return}
+    concurrency_require_zero(n cell)
+    let seen:array<int64>=[]
+    if zero_value_meets(cell true @seen) {return}
+    err_notes.push([(-1) "help: fill the grid with a value the cells can hold, as in `fill(v h w)`"])
+    fatal(nodes.ptr[n].pos "zeros fills every cell with a zero value, which `{dt(cell)}` does not have")
 }
 allocation_dimensions=(n:int64 decl:int64 args:array<int64>):>array<int64>=>$unsafe {
     if files.ptr[pos_file(nodes.ptr[decl].pos)].path not=? "{lib_dir}/prelude/nd.dewy" or not dewy_at(nodes.ptr[n].pos) {return args}
@@ -323,6 +365,11 @@ ir_reserve_like=(n:int64 id:int64 args:array<int64> nargs:int64):>int64=>$unsafe
         let private_output=id =? int64(IN.setlen) and (has_flag(n NF_PRIVATE_SETLEN) or pos_in_lib(nodes.ptr[n].pos))
         if refine_active and (id =? int64(IN.resize) or id =? int64(IN.setlen)) and not private_output and ref_storage_contract(IntrinsicExpressionsWord(types.ptr[t].elem)) {
             fatal(nodes.ptr[n].pos "refined elements cannot be created by unchecked zero initialization")
+        }
+        if id =? int64(IN.resize) and dewy_at(nodes.ptr[n].pos) {
+            let seen:array<int64>=[]
+            let elem=IntrinsicExpressionsWord(types.ptr[t].elem)
+            if not zero_value_meets(elem false @seen) {fatal(nodes.ptr[n].pos "`resize` makes new elements with a zero value, which `{dt(elem)}` does not have: push values it can hold")}
         }
     ir_finish(n r)
 }

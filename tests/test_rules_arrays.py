@@ -86,6 +86,84 @@ main = () => {
 }
 '''
 
+# `zeros` and `resize` make elements no one gave: their zero value must belong to the type.
+PROGRAMS += r'''
+### zeros-record !
+R:type = [x:int64<(>=? 1)>]
+main = () => {
+    let xs = zeros<R>(2)
+    printl(5 // xs[0].x)
+}
+### zeros-record-grid !
+R:type = [x:int64<(>=? 1)>]
+main = () => {
+    let xs:array<R length=[_ _]> = zeros(2 2)
+    printl(5 // xs[0 0].x)
+}
+### zeros-nested !
+A:type = [x:int64<(>=? 1)>]
+B:type = [a:A y:int]
+main = () => {
+    let xs = zeros<B>(2)
+    printl(5 // xs[1].a.x)
+}
+### zeros-tuple !
+main = () => {
+    let xs = zeros<[int64<(>=? 1)> int]>(2)
+    printl(5 // xs[0][0])
+}
+### zeros-fixed !
+main = () => {
+    let xs = zeros<array<int64<(>=? 1)> length=2>>(2)
+    printl(5 // xs[0][0])
+}
+### zeros-union !
+A:type = [x:int64<(>=? 1)>]
+B:type = [y:int]
+main = () => {
+    let xs = zeros<A|B>(2)
+    printl(xs.length)
+}
+### zeros-rational !
+main = () => {
+    let xs = zeros<rational<(>? 0)>>(2)
+    printl(xs.length)
+}
+### zeros-function !
+main = () => {
+    let xs = zeros<(int:>int)>(2)
+    printl(xs[0](1))
+}
+### resize-function !
+main = () => {
+    let xs:array<(int:>int)> = []
+    xs.resize(2)
+    printl(xs[0](1))
+}
+### resize-function-field !
+R:type = [f:(int:>int)]
+main = () => {
+    let xs:array<R> = []
+    xs.resize(2)
+    printl((xs[0].f)(1))
+}
+### zeros-default = 3/2/none/0
+R:type = [x:int64<(>=? 1)>=3 y:int64<(>=? 1)>? z:array<int64<(>=? 1)>>]
+main = () => {
+    let xs = zeros<R>(2)
+    printl("{xs[0].x} {xs.length} {xs[1].y} {xs[0].z.length}")
+}
+### zeros-plain = 0/0/0/3
+R:type = [x:int64 y:0..4]
+S:type = [x:int64 y:int]
+main = () => {
+    let xs = zeros<R>(2)
+    let ys:array<S> = []
+    ys.resize(3)
+    printl("{xs[0].x} {xs[1].y} {ys[2].y} {ys.length}")
+}
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
@@ -102,7 +180,7 @@ def test_array_rule(compiler, tmp_path, name):
                             capture_output=True, text=True, timeout=patience(60))
     if kind == '!':
         assert result.returncode != 0
-        assert re.search('cannot prove|refuted|not in bounds', result.stderr), result.stderr
+        assert re.search('cannot prove|refuted|not in bounds|zero value', result.stderr), result.stderr
         return
     assert result.returncode == 0, result.stderr
     ran = subprocess.run([str(tmp_path / name)], capture_output=True, text=True, timeout=patience(20))

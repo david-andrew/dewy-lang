@@ -3889,6 +3889,8 @@ Without an element type, both constructors use `float64`. An integer type
 argument gives way to an annotated integer element type:
 `let grid:array<0|1 length=[h w]> = zeros<int64>(h w)` makes `0|1` cells, as
 `zeros(h w)` does.
+`zeros<T>(n)` of another type fills every field with its default, or else its zero value;
+a `T` that has none (a function, a field of type `int64<(>=? 1)>` without a default) is an error.
 
 With two or more dimensions, `fill(value h w)` makes a shaped array.
 For example, `fill(false 2 3)` makes two rows of three booleans. A type
