@@ -3,7 +3,10 @@ from p"coercion_queries.dewy" import (can_coerce)
 from p"refine.dewy" import (refine_active str_sets)
 from p"literal_context.dewy" import (is_lit union_text_target)
 from p"literal_context.dewy" import (lit_default)
-from p"types.dewy" import (T_STR prune type_eq types union_members)
+from p"types.dewy" import (T_INT T_STR is_int prune type_eq types union_members)
+from p"integer_conversions.dewy" import (lit_fits)
+from p"refine_metadata.dewy" import (representation_type)
+from p"refine_rare.dewy" import (ref_constant_meets)
 from p"ast.dewy" import (NF_CHECKED lists nodes)
 from p"checker_state.dewy" import (fact_divisors)
 from p"facts.dewy" import (fact_fixed_requests)
@@ -50,10 +53,37 @@ union_target=(n:int64 source_type:int64 u:int64):>int64=>$unsafe {
         if type_eq(m f) {return i}
     }
     if str_sets.length >? 1 and prune(source_type) =? T_STR {return union_text_target(n ms)}
+    if n not=? 0 and is_lit(n) and nodes.ptr[n].kind =? 'int_lit' {
+        let chosen=union_integer_target(n source_type f ms)
+        if chosen >=? 0 {return chosen}
+        loop i in 0.. and m in ms {
+            if not is_int(representation_type(prune(m))) and can_coerce(n source_type m) {return i}
+        }
+    }
+    # (the value's own representation before one it converts to: an `int64` is the
+    # `int64<(>? 0)>` of a union that has it, not its `uint8`)
+    let own=representation_type(prune(f))
+    loop i in 0.. and m in ms {
+        if type_eq(representation_type(prune(m)) own) and can_coerce(n source_type m) {return i}
+    }
     loop i in 0.. and m in ms {
         if can_coerce(n source_type m) {return i}
     }
     -1
+}
+# The member an integer literal becomes: among those that hold its value, under a contract too, an
+# `int`, else an `int64`, else the first; -1 when none does. O(members).
+union_integer_target=(n:int64 source_type:int64 wanted:int64 ms:array<int64>):>int64=>$unsafe {
+    let first:int64=-1
+    let word:int64=-1
+    loop i in 0.. and m in ms {
+        let rep=representation_type(prune(m))
+        if not is_int(rep) or not lit_fits(n rep) or not can_coerce(n source_type m) or ref_constant_meets(m nodes.ptr[n].ival) =? 0 {continue}
+        if type_eq(rep wanted) {return i}
+        if word <? 0 and rep =? T_INT {word=i}
+        if first <? 0 {first=i}
+    }
+    if word >=? 0 {word} else {first}
 }
 
 # The member of union u a value of member type m becomes: m's own, or else u's one
