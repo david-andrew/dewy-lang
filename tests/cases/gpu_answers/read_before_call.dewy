@@ -1,0 +1,38 @@
+# A variable read before a call that changes it keeps the value read, whatever order the driver's
+# compiler takes (Mesa's reads a variable beside a call after it).
+$runtime_checks
+W:type=int32<overflow='wrap'>
+step=(@x:W):>W=>{x+=7; return x}
+stepf=(@x:float32):>float32=>{x+=7.0; return x}
+pair=(a:W b:W):>W=>a*100+b
+ints=(x:W):>W=>{
+    let a=x
+    let t=a+step(@a)*10+a*100
+    t+=pair(a step(@a))
+    a+=step(@a)
+    let v=ivec2(int32(a%1000) int32(step(@a)%1000))
+    let q:array<W length=2>=[a step(@a)]
+    return t+W(v.x)*3+W(v.y)+q[0]*5+q[1]+(if a <? step(@a) {1} else {2})
+}
+floats=(x:float32):>float32=>{
+    let a=x
+    let t=a*stepf(@a)
+    a+=stepf(@a)
+    a*=stepf(@a)
+    return t+a
+}
+P:type=[given:GpuBuffer<W> out:GpuBuffer<W>]
+k=(id:int64 u:P):>void=>{
+    if id >=? 0 and id <? u.given.length and id <? u.out.length {u.out[id]=ints(u.given[id])}
+}
+main=()=>{
+    let xs:array<W>=[0 1 2 77]
+    let out=gpu_buffer<W>(4)
+    dispatch(compute(@k) 4 P(gpu_buffer(xs) out))
+    printl(ints.(xs))
+    printl(cpu(out))
+    printl(flatten(cpu(ints.(gpu(xs)))))
+    let fs:array<float32>=[0.0 1.0 -2.5]
+    printl(floats.(fs))
+    printl(flatten(cpu(floats.(gpu(fs)))))
+}

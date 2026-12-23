@@ -1,5 +1,6 @@
 $runtime_checks
 from p"expression_types.dewy" import (ntype)
+from p"checker_source_positions.dewy" import (dewy_at)
 from p"@lib/core/fmt.jo" import __fmt
 from p"@lib/core/math.jo" import __INF
 from p"@lib/core/str.jo" import find
@@ -19,10 +20,10 @@ from p"gpu_type_checks.dewy" import (gpu_buffer_elem gpu_f64_call gpu_f64_math g
 from p"glsl.dewy" import (sl_aturns_fns sl_exact_defs sl_turns_fns)
 from p"glsl_emit.dewy" import (gl_narrow gl_struct_fields)
 from p"glsl_ops.dewy" import (gl_store_check gl_unsigned ind sl_exact_range sl_type sl_word_check)
-from p"glsl_stmts.dewy" import (gl_binop gl_compound_op sl_hypot_body sl_pow_body)
-from p"msl.dewy" import (MlRef ml_decls ml_done ml_dumped ml_lref ml_math_names ml_out ml_stage ml_temps ml_utype)
+from p"glsl_stmts.dewy" import (gl_binop gl_compound_op gl_lends sl_hypot_body sl_pow_body)
+from p"msl.dewy" import (MlRef ml_bodies ml_protos ml_decls ml_done ml_dumped ml_lref ml_math_names ml_out ml_stage ml_temps ml_utype)
 from p"msl_emit.dewy" import (ml_as ml_block ml_compare ml_field_offset ml_fn ml_gbuf_elem ml_gbuf_store ml_int ml_intrinsic ml_mat_from ml_floor ml_reset ml_sdiv ml_shift_decls ml_target ml_type ml_varyings ml_zero)
-from p"msl_ops.dewy" import (ml_ctx_args ml_drain ml_err ml_first ml_is_floaty ml_is_gbuf_op ml_is_vector ml_local ml_off ml_source ml_store_decls ml_with_ctx ml_word ml_wref)
+from p"msl_ops.dewy" import (ml_ctx_args ml_ctx_params ml_drain ml_err ml_first ml_is_floaty ml_is_gbuf_op ml_is_vector ml_local ml_off ml_source ml_store_decls ml_with_ctx ml_word ml_wref)
 from p"type_ops.dewy" import (dt fixed_len is_lib_texture layout)
 from p"types.dewy" import (T_FLOAT T_I32 T_IVEC2 T_IVEC3 T_MAT4 T_MATH_INT T_VEC4 fields is_vec prune structs tkind tsize types)
 from p"util.dewy" import (name_of)
@@ -178,7 +179,7 @@ ml_stmt=(s:MslStmtWord depth:MslStmtWord):>void=>$unsafe {
             ml_out.push("{pre}{x} = bool(({x}) {o} ({ml_expr(b)}));\n")
             return
         }
-        ml_out.push("{pre}{x} = {ml_arith(bop x ml_expr(b) ta ta ntype(b))};\n")
+        ml_out.push("{pre}{x} = {ml_arith(bop x ml_expr(b) ta ta ntype(b) dewy_at(nodes.ptr[s].pos))};\n")
     }
     else if k =? 'exprstmt' {
         let e=MslStmtWord(nodes.ptr[s].a)
@@ -238,7 +239,15 @@ ml_stmt=(s:MslStmtWord depth:MslStmtWord):>void=>$unsafe {
         let v=ml_local(l)
         let cmp="<"
         if has_flag(it NF_INCLUSIVE) {cmp="<="}
-        ml_out.push("{pre}for (int {v} = {ml_expr(MslStmtWord(nodes.ptr[it].a))}; {v} {cmp} {ml_expr(MslStmtWord(nodes.ptr[it].b))}; {v}++) \{\n")
+        # (the end is computed once, before the first turn, as on the CPU: the body may change its parts)
+        let start=ml_expr(MslStmtWord(nodes.ptr[it].a))
+        let last=ml_expr(MslStmtWord(nodes.ptr[it].b))
+        if nodes.ptr[MslStmtWord(nodes.ptr[it].b)].kind not=? 'int_lit' {
+            ml_temps += 1
+            start="{start}, sl_t{ml_temps} = {last}"
+            last="sl_t{ml_temps}"
+        }
+        ml_out.push("{pre}for (int {v} = {start}; {v} {cmp} {last}; {v}++) \{\n")
         ml_block(MslStmtWord(nodes.ptr[s].b) depth + 1 false)
         ml_out.push("{pre}}\n")
     }
@@ -334,7 +343,7 @@ ml_expr=(e:MslStmtWord):>string=>$unsafe {
         }
         # (Dewy's `//` and `%` of signed integers floor, as on the CPU)
         if node_aux2(nodes.ptr[e].op_ext) =? -1 and (op =? 'slash' or op =? 'percent') and types.ptr[t].kind =? 'int_' and types.ptr[t].sign {return gl_narrow("{ml_floor(op =? 'percent')}(int({x}), int({y}))" t)}
-        return ml_arith(op x y ta t tb)
+        return ml_arith(op x y ta t tb dewy_at(pos))
     }
     if k =? 'unary' {
         let x=ml_expr(MslStmtWord(nodes.ptr[e].a))
@@ -387,6 +396,16 @@ ml_expr=(e:MslStmtWord):>string=>$unsafe {
         let parts:array<string>=[]
         if nodes.ptr[e].b not=? 0 {
             let v=ml_expr(kid(e 0))
+            if gl_lends(kid(e 0)) {
+                # (a value computed by a call that changes a variable: once)
+                let fill="sl_fill_{t}"
+                let array_type=ml_type(t pos)
+                if ml_first(fill) {
+                    loop i in [0..fixed_len(t)) {parts.push("v")}
+                    ml_decls.push("{array_type} {fill}({ml_type(MslStmtWord(types.ptr[t].elem) pos)} v) \{\n    return {array_type}\{{parts.join(", ")}};\n}\n")
+                }
+                return "{fill}({v})"
+            }
             loop i in [0..fixed_len(t)) {parts.push(v)}
         }
         else if nkids(e) =? 0 {return ml_zero(t pos)} else {
@@ -404,7 +423,7 @@ ml_expr=(e:MslStmtWord):>string=>$unsafe {
 # x op y for operands of type ta, giving type t, the CPU's way: integer + - * through unsigned
 # numbers (which wrap), unsigned ones divide, take remainders, shift and compare as such, narrow
 # ones wrap to their range (tb: the right operand's type, where it may be a scalar beside a vector)
-ml_arith=(op:Tok x:string y:string ta0:MslStmtWord t0:MslStmtWord tb0:MslStmtWord=0):>string=>$unsafe {
+ml_arith=(op:Tok x:string y:string ta0:MslStmtWord t0:MslStmtWord tb0:MslStmtWord=0 dewy:bool=true):>string=>$unsafe {
     let ta=prune(ta0)
     let t=sl_type(t0)
     let tb=prune(tb0)
@@ -427,10 +446,11 @@ ml_arith=(op:Tok x:string y:string ta0:MslStmtWord t0:MslStmtWord tb0:MslStmtWor
         }
     }
     if (op =? 'shl' or op =? 'shr') and types.ptr[ta].kind =? 'int_' {
-        ml_shift_decls()
-        if op =? 'shl' {return gl_narrow("sl_shl({x}, {y})" t)}
-        if gl_unsigned(ta) {return "sl_shru({x}, {y})"}
-        return "sl_shr({x}, {y})"
+        ml_shift_decls(dewy)
+        let name=if dewy {"_d"} else {""}
+        if op =? 'shl' {return gl_narrow("sl_shl{name}({x}, {y})" t)}
+        if gl_unsigned(ta) {return "sl_shru{name}({x}, {y})"}
+        return "sl_shr{name}({x}, {y})"
     }
     # (% keeps the dividend's sign, as on the CPU)
     if op =? 'percent' and (ml_is_floaty(ta) or ml_is_floaty(t)) {return "({x} - {y} * trunc({x} / {y}))"}
@@ -503,16 +523,81 @@ ml_vec_ctor=(e:MslStmtWord):>string=>$unsafe {
             # (a vector of the other kind: each component converted as a scalar is)
             let m=MslStmtWord(types.ptr[at].bits)
             if integer {
+                # (a value computed by a call that changes a variable: once, as a parameter)
+                let lent=gl_lends(a)
+                let v=if lent {"v"} else {"({x})"}
                 let sw=["x" "y" "z" "w"]
                 let cs:array<string>=[]
-                loop j in [0..m) {cs.push(ml_float_to_int("({x}).{sw[j]}" T_I32))}
-                parts.push("int{m}({cs.join(", ")})")
+                loop j in [0..m) {cs.push(ml_float_to_int("{v}.{sw[j]}" T_I32))}
+                let whole="int{m}({cs.join(", ")})"
+                if lent and ml_first("f2iv{m}") {ml_decls.push("int{m} sl_f2iv{m}(float{m} v) \{\n    return {whole};\n}\n")}
+                parts.push(if lent {"sl_f2iv{m}({x})"} else {whole})
             }
             else {parts.push("float{m}({x})")}
         }
         else if is_vec(at) {parts.push(x)} else {parts.push(ml_as(a x t))}
     }
     "{ty}({parts.join(", ")})"
+}
+# whether place a is a component (or several) of a vector, which a Metal reference cannot name
+ml_component=(a:MslStmtWord):>bool=>$unsafe {
+    let k=nodes.ptr[a].kind
+    if k =? 'field' {return nodes.ptr[a].aux =? -4}
+    k =? 'index' and ml_is_vector(ntype(MslStmtWord(nodes.ptr[a].a)))
+}
+# a call of f lending a vector's components: through a function given the whole vector, which
+# lends f a variable and stores it back. args: e's arguments, the vector for such a place.
+ml_lend_call=(e:MslStmtWord f:MslStmtWord args:array<string>):>string=>$unsafe {
+    let pos=nodes.ptr[e].pos
+    let params:array<string>=[]
+    let given:array<string>=[]
+    let passed:array<string>=[]
+    let before=""
+    let after=""
+    loop i in [0..nkids(e)) {
+        let a=kid(e i)
+        let l=fns.ptr[f].params[i]
+        let t=MslStmtWord(locals.ptr[l].type)
+        given.push(args[i])
+        if prune(t) =? ml_utype {
+            params.push("device const uint* a{i}")
+            passed.push("a{i}")
+            continue
+        }
+        let ty=ml_type(t pos)
+        if MslStmtWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {
+            params.push("{ty} a{i}")
+            passed.push("a{i}")
+            continue
+        }
+        if not ml_component(a) {
+            params.push("thread {ty}& a{i}")
+            passed.push("a{i}")
+            continue
+        }
+        let base=MslStmtWord(nodes.ptr[a].a)
+        if ml_component(base) {ml_err(nodes.ptr[a].pos "this place cannot be lent with `@` in a shader: change a variable, then store it")}
+        params.push("thread {ml_type(ntype(base) pos)}& a{i}")
+        passed.push("v{i}")
+        let part="a{i}.{name_of(MslStmtWord(nodes.ptr[a].name))}"
+        if nodes.ptr[a].kind =? 'index' {
+            params.push("int i{i}")
+            given.push(ml_expr(MslStmtWord(nodes.ptr[a].b)))
+            part="a{i}[i{i}]"
+        }
+        before="{before}    {ty} v{i} = {part};\n"
+        after="{after}    {part} = v{i};\n"
+    }
+    ml_temps += 1
+    let name="sl_lend{ml_temps}"
+    let rt=MslStmtWord(fns.ptr[f].ret)
+    let ret=ml_type(rt pos)
+    let sig="{ret} {name}({ml_with_ctx(ml_ctx_params() params)})"
+    let call="{ml_fn(f)}({ml_with_ctx(ml_ctx_args() passed)});\n"
+    ml_protos.push("{sig};\n")
+    let body=if tkind(rt) =? 'void_' {"{before}    {call}{after}"} else {"{before}    {ret} r = {call}{after}    return r;\n"}
+    ml_bodies.push("{sig} \{\n{body}}\n")
+    "{name}({ml_with_ctx(ml_ctx_args() given)})"
 }
 ml_call=(e:MslStmtWord):>string=>$unsafe {
     let t=sl_type(ntype(e))
@@ -576,16 +661,19 @@ ml_call=(e:MslStmtWord):>string=>$unsafe {
     }
     # (prelude helpers written in Sloppy are translated like user code)
     let args:array<string>=[]
+    let lent=false # (a vector's component among the places lent)
     loop i in [0..nkids(e)) {
         let a=kid(e i)
         let l=fns.ptr[f].params[i]
+        if MslStmtWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 and ml_component(a) {lent=true}
         if prune(MslStmtWord(locals.ptr[l].type)) =? ml_utype {
             let r=ml_ref(a)
             if (r.base as array<uint8>).length =? 0 or r.c not=? 0 or (r.d as array<uint8>).length not=? 0 {ml_err(nodes.ptr[a].pos "the uniforms can only be passed on as they are")}
             args.push(r.base)
         }
-        else if MslStmtWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {args.push(ml_target(a ""))} else {args.push(ml_expr(a))}
+        else if MslStmtWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 and ml_component(a) {args.push(ml_expr(MslStmtWord(nodes.ptr[a].a)))} else {args.push(ml_expr(a))}
     }
+    if lent {return ml_lend_call(e f args)}
     "{ml_fn(f)}({ml_with_ctx(ml_ctx_args() args)})"
 }
 # the math functions, scalars spread to vectors where the result is a vector (min(v, 0.0),

@@ -1,6 +1,7 @@
 $runtime_checks
 from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"expression_types.dewy" import (ntype)
+from p"checker_source_positions.dewy" import (dewy_at)
 
 from p"type_ops.dewy" import tsd
 from p"spirv_emit.dewy" import sv_shift
@@ -278,10 +279,12 @@ sv_stmt=(s:SpirvStmtWord):>void=>$unsafe {
         let v=sv_var(sv_i32())
         sv_lvar[l]=v
         sv_store(v sv_expr(SpirvStmtWord(nodes.ptr[it].a)))
+        # (the end is computed once, before the first turn, as on the CPU: the body may change its parts)
+        let last=sv_expr(SpirvStmtWord(nodes.ptr[it].b))
         let [header body cont merge]=sv_loop_start()
         let op:SpirvStmtWord=177
         if has_flag(it NF_INCLUSIVE) {op=179}
-        let c=sv_val(op sv_bool() [sv_load(sv_i32() v) sv_expr(SpirvStmtWord(nodes.ptr[it].b))])
+        let c=sv_val(op sv_bool() [sv_load(sv_i32() v) last])
         sv_cond_branch(c body merge)
         sv_begin(body)
         sv_loop_body(SpirvStmtWord(nodes.ptr[s].b) merge cont)
@@ -395,32 +398,39 @@ sv_place=(e:SpirvStmtWord):>int64=>$unsafe {
     }
     0
 }
+# v stored in the components target names (v.xy) of the vector at p
+sv_store_swizzle=(p:SpirvStmtWord target:SpirvStmtWord v:SpirvStmtWord):>void=>$unsafe {
+    let bt=ntype(SpirvStmtWord(nodes.ptr[target].a))
+    let bty=sv_type(bt nodes.ptr[target].pos)
+    let nm=name_of(SpirvStmtWord(nodes.ptr[target].name))
+    let n=SpirvStmtWord(types.ptr[prune(bt)].bits)
+    let sel:array<int64>=[sv_load(bty p) v]
+    loop j in [0..n) {
+        let src=j
+        loop q in [0..(nm as array<uint8>).length) {
+            if swizzle_index((nm as array<uint8>)[q]) =? j {src=n + q}
+        }
+        sel.push(src)
+    }
+    sv_store(p sv_val(79 bty sel))
+}
 sv_assign=(target:SpirvStmtWord op:Tok rhs:SpirvStmtWord pos:SpirvStmtWord):>void=>$unsafe {
     let tt=ntype(target)
     let swz=nodes.ptr[target].kind =? 'field' and nodes.ptr[target].aux =? -4 and (name_of(SpirvStmtWord(nodes.ptr[target].name)) as array<uint8>).length >? 1
     # (as on the CPU: x = v computes v first; x op= v finds x and reads it first)
     let v:SpirvStmtWord=0
-    if op =? 'assign' or swz {v=sv_expr(rhs)}
+    if op =? 'assign' {v=sv_expr(rhs)}
     # v.xy = ...: the vector with those components replaced
     if swz {
         let a=SpirvStmtWord(nodes.ptr[target].a)
         let p=sv_place(a)
         if p =? 0 {sv_err(pos "unsupported assignment in shader")}
-        let bt=ntype(a)
-        let bty=sv_type(bt pos)
-        let old=sv_load(bty p)
-        if op not=? 'assign' {v=sv_arith(sv_assign_op(op) tt sv_expr(target) ntype(rhs) v tt pos)}
-        let nm=name_of(SpirvStmtWord(nodes.ptr[target].name))
-        let n=SpirvStmtWord(types.ptr[prune(bt)].bits)
-        let sel:array<int64>=[old v]
-        loop j in [0..n) {
-            let src=j
-            loop q in [0..(nm as array<uint8>).length) {
-                if swizzle_index((nm as array<uint8>)[q]) =? j {src=n + q}
-            }
-            sel.push(src)
+        if op not=? 'assign' {
+            let cur=sv_expr(target)
+            v=sv_expr(rhs)
+            v=sv_arith(sv_assign_op(op) tt cur ntype(rhs) v tt pos)
         }
-        sv_store(p sv_val(79 bty sel))
+        sv_store_swizzle(p target v)
         return
     }
     let p=sv_place(target)
@@ -543,8 +553,8 @@ sv_arith=(op:Tok ta0:SpirvStmtWord a0:SpirvStmtWord tb0:SpirvStmtWord b0:SpirvSt
     if op =? 'amp' {return sv_val(199 ty [a b])}
     if op =? 'pipe' {return sv_val(197 ty [a b])}
     if op =? 'caret' {return sv_val(198 ty [a b])}
-    if op =? 'shl' {return sv_narrow(sv_shift(196 ty a b rt) rt)}
-    if op =? 'shr' {return sv_shift(sv_pick(us 194 195) ty a b rt)}
+    if op =? 'shl' {return sv_narrow(sv_shift(196 ty a b rt dewy_at(pos)) rt)}
+    if op =? 'shr' {return sv_shift(sv_pick(us 194 195) ty a b rt dewy_at(pos))}
     sv_err(pos "unsupported operator in shader")
     0
 }
@@ -965,7 +975,7 @@ sv_call=(e:SpirvStmtWord):>int64=>$unsafe {
     }
     # (prelude helpers written in Sloppy are translated like user code)
     let args:array<int64>=[]
-    let back:array<[int64 int64]>=[]
+    let back:array<[int64 int64 int64 int64]>=[]
     loop i in [0..nkids(e)) {
         let a=kid(e i)
         let l=fns.ptr[f].params[i]
@@ -976,10 +986,20 @@ sv_call=(e:SpirvStmtWord):>int64=>$unsafe {
             args.push(r.base)
         }
         else if SpirvStmtWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {
-            let v=sv_var(sv_type(pt pos))
-            sv_store(v sv_expr(a))
+            # (the place is found once, before the call, which may change what its index reads; its
+            # value goes in when the arguments after it are computed)
+            let ty=sv_type(pt pos)
+            let p=sv_place(a)
+            let parts:SpirvStmtWord=0
+            if p =? 0 and nodes.ptr[a].kind =? 'field' and nodes.ptr[a].aux =? -4 {
+                # (several components, v.xy: of the vector at p)
+                parts=a
+                p=sv_place(SpirvStmtWord(nodes.ptr[a].a))
+            }
+            if p =? 0 {sv_err(nodes.ptr[a].pos "this place cannot be lent with `@` in a shader: change a variable, then store it")}
+            let v=sv_var(ty)
             args.push(v)
-            back.push([a v])
+            back.push([p v ty parts])
         }
         else {args.push(sv_expr(a))}
     }
@@ -987,10 +1007,10 @@ sv_call=(e:SpirvStmtWord):>int64=>$unsafe {
     let rty=sv_type(SpirvStmtWord(fns.ptr[f].ret) pos)
     let call:array<int64>=[fid]
     loop x in args {call.push(x)}
+    loop b in back {sv_store(b[1] if b[3] =? 0 {sv_load(b[2] b[0])} else {sv_expr(b[3])})}
     let r=sv_val(57 rty call)
     loop b in back {
-        let p=sv_place(b[0])
-        if p not=? 0 {sv_store(p sv_load(sv_type(ntype(b[0]) pos) b[1]))}
+        if b[3] =? 0 {sv_store(b[0] sv_load(b[2] b[1]))} else {sv_store_swizzle(b[0] b[3] sv_load(b[2] b[1]))}
     }
     r
 }

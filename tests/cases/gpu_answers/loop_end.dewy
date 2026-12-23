@@ -1,0 +1,29 @@
+# A counting loop's end is computed once, before the first turn, on the GPU as on the CPU.
+$runtime_checks
+W:type=int32<overflow='wrap'>
+turns=(x:W):>W=>{
+    let n:int32=int32(x%6)
+    let t:W=0
+    loop i in [0..n) {
+        if n <? 6 {n+=1}
+        t+=W(i)+1
+    }
+    let m:int32=int32(x%6)
+    loop i in [0..m] {
+        m=0
+        t+=W(i)*100+1000
+    }
+    return t
+}
+P:type=[given:GpuBuffer<W> out:GpuBuffer<W>]
+k=(id:int64 u:P):>void=>{
+    if id >=? 0 and id <? u.given.length and id <? u.out.length {u.out[id]=turns(u.given[id])}
+}
+main=()=>{
+    let xs:array<W>=[0 1 2 3 4 5 11]
+    let out=gpu_buffer<W>(7)
+    dispatch(compute(@k) 7 P(gpu_buffer(xs) out))
+    printl(turns.(xs))
+    printl(cpu(out))
+    printl(flatten(cpu(turns.(gpu(xs)))))
+}

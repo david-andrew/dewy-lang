@@ -244,16 +244,16 @@ sv_loop_body=(b:SpirvEmitWord merge:SpirvEmitWord cont:SpirvEmitWord):>void=>{
     sv_branch(cont);
     sv_begin(cont)
 }
-# a << b, a >> b as on the CPU, where values shift in 64 bits by the count's low 6 bits: by 32
-# or more, nothing is left (or the sign, shifting a signed value right)
-sv_shift=(code:SpirvEmitWord ty:SpirvEmitWord a:SpirvEmitWord b:SpirvEmitWord rt:SpirvEmitWord):>int64=>{
+# a << b, a >> b as on the CPU: by 32 or more nothing is left (or the sign, shifting a signed value
+# right). Dewy's counts are unsigned, a negative one huge; Jo's are their low 6 bits.
+sv_shift=(code:SpirvEmitWord ty:SpirvEmitWord a:SpirvEmitWord b:SpirvEmitWord rt:SpirvEmitWord dewy:bool):>int64=>{
     if sv_is_vector(rt) {return sv_val(code ty [a b])}
     let i=sv_i32()
-    let c=sv_val(199 i [b sv_ci(63)])
+    let c=if dewy {b} else {sv_val(199 i [b sv_ci(63)])}
     let r=sv_val(code ty [a sv_val(199 i [c sv_ci(31)])])
     let far=sv_ci(0)
     if code =? 195 {far=sv_val(195 ty [a sv_ci(31)])}
-    sv_val(169 ty [sv_val(175 sv_bool() [c sv_ci(32)]) far r])
+    sv_val(169 ty [sv_val(174 sv_bool() [c sv_ci(32)]) far r])
 }
 # v (32 bits) wrapped to the range of a narrower integer type t, as on the CPU
 sv_narrow=(v:SpirvEmitWord t0:SpirvEmitWord):>int64=>$unsafe {

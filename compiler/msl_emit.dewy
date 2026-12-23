@@ -226,11 +226,15 @@ ml_floor=(percent:bool):>string=>{
     if ml_first("fdiv") {ml_decls.push("int sl_fdiv(int a, int b) \{\n    int q = sl_sdiv(a, b);\n    int r = as_type<int>(as_type<uint>(a) - as_type<uint>(q) * as_type<uint>(b));\n    return (r != 0 && (r ^ b) < 0) ? q - 1 : q;\n}\n")}
     "sl_fdiv"
 }
-ml_shift_decls=():>void=>{
-    if not ml_first("shift") {return}
-    ml_decls.push("int sl_shl(int x, int c) \{\n    c &= 63;\n    return c >= 32 ? 0 : as_type<int>(as_type<uint>(x) << uint(c));\n}\n")
-    ml_decls.push("int sl_shr(int x, int c) \{\n    c &= 63;\n    return c >= 32 ? x >> 31 : x >> c;\n}\n")
-    ml_decls.push("int sl_shru(int x, int c) \{\n    c &= 63;\n    return c >= 32 ? 0 : int(as_type<uint>(x) >> uint(c));\n}\n")
+# shifts as on the CPU: see gl_shift_decls
+ml_shift_decls=(dewy:bool):>void=>{
+    let name=if dewy {"_d"} else {""}
+    if not ml_first("shift{name}") {return}
+    let count=if dewy {""} else {"    c &= 63;\n"}
+    let far="uint(c) >= 32u"
+    ml_decls.push("int sl_shl{name}(int x, int c) \{\n{count}    return {far} ? 0 : as_type<int>(as_type<uint>(x) << uint(c));\n}\n")
+    ml_decls.push("int sl_shr{name}(int x, int c) \{\n{count}    return {far} ? x >> 31 : x >> c;\n}\n")
+    ml_decls.push("int sl_shru{name}(int x, int c) \{\n{count}    return {far} ? 0 : int(as_type<uint>(x) >> uint(c));\n}\n")
 }
 ml_intrinsic=(e:MslEmitWord):>string=>$unsafe {
     let id=nodes.ptr[e].aux as int64

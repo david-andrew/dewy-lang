@@ -1,0 +1,39 @@
+# A shift by the width or more leaves nothing (or the sign), and a negative count is a huge one,
+# on the GPU as on the CPU: not the count's low bits.
+$runtime_checks
+W:type=int32<overflow='wrap'>
+U:type=uint32<overflow='wrap'>
+B:type=int8<overflow='wrap'>
+left=(x:W c:W):>W=>x << c
+right=(x:W c:W):>W=>x >> c
+right_unsigned=(x:W c:W):>W=>W(U(x) >> c)
+narrow=(x:W c:W):>W=>W(B(x) >> c)+W(B(x) << U(c))
+P:type=[x:GpuBuffer<W> c:GpuBuffer<W> out:GpuBuffer<W>]
+k=(id:int64 u:P):>void=>{
+    if id >=? 0 and id <? 1000 and id <? u.x.length and id <? u.c.length and id*4+3 <? u.out.length {
+        let x=u.x[id]
+        let c=u.c[id]
+        u.out[id*4]=left(x c)
+        u.out[id*4+1]=right(x c)
+        u.out[id*4+2]=right_unsigned(x c)
+        u.out[id*4+3]=narrow(x c)
+    }
+}
+main=()=>{
+    let cs:array<W>=[0 1 31 32 33 63 64 65 96 -1 -31 -64 -2147483648]
+    let xs:array<W>=fill(W(-21) cs.length)
+    let out=gpu_buffer<W>(cs.length*4)
+    dispatch(compute(@k) cs.length P(gpu_buffer(xs) gpu_buffer(cs) out))
+    let host:array<W>=[]
+    loop c in cs {
+        host.push(left(-21 c))
+        host.push(right(-21 c))
+        host.push(right_unsigned(-21 c))
+        host.push(narrow(-21 c))
+    }
+    printl(host)
+    printl(cpu(out))
+    let gx=gpu(xs)
+    let gc=gpu(cs)
+    loop g in [left.(gx gc) right.(gx gc) right_unsigned.(gx gc) narrow.(gx gc)] {printl(flatten(cpu(g)))}
+}

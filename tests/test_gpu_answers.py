@@ -1,0 +1,91 @@
+"""GPU functions give the CPU's answers (tests/cases/gpu_answers) on Vulkan, OpenGL ES and the CPU
+fallback: a loop's end computed once, a place lent with `@` found once and before the call, a variable
+read before a call that changes it, and shifts by the width or more.
+
+The translators are compiler/spirv_stmts.dewy, spirv_emit.dewy, glsl_stmts.dewy, glsl_emit.dewy,
+msl_stmts.dewy and msl_emit.dewy; Metal's text is only read here, since running it needs Apple hardware."""
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.support import compiler  # noqa: F401
+from tests.test_gpu_float64 import LAVAPIPE, _env
+from tests.waiting import patience
+from tools.cores import on_cores
+
+CASES = sorted((Path(__file__).parent / 'cases' / 'gpu_answers').glob('*.dewy'))
+PROFILES = {'cpu': {'DEWY_SOFTWARE': '1'}, 'default': {},
+            'gles': {'DEWY_VULKAN': '0', 'LIBGL_ALWAYS_SOFTWARE': '1', 'EGL_PLATFORM': 'surfaceless'}}
+if LAVAPIPE.exists():
+    PROFILES['lavapipe'] = {'VK_DRIVER_FILES': str(LAVAPIPE), 'VK_ICD_FILENAMES': str(LAVAPIPE)}
+
+
+@pytest.mark.xdist_group(name='gpu')
+@pytest.mark.parametrize('case', CASES, ids=lambda p: p.stem)
+def test_answers_on_every_driver(compiler, tmp_path, case):  # noqa: F811
+    binary = tmp_path / 'program'
+    built = subprocess.run([compiler, 'build', case, '-o', binary], env=_env(), capture_output=True, text=True,
+                           timeout=patience(120))
+    assert built.returncode == 0, built.stdout + built.stderr
+    expected = case.with_suffix('.out').read_text()
+    for name, profile in PROFILES.items():
+        ran = subprocess.run(on_cores([binary], 1), env=dict(_env(), **profile), capture_output=True, text=True,
+                             timeout=patience(60))
+        assert ran.returncode == 0 and ran.stdout == expected, f'{name}\n{ran.stdout}{ran.stderr}'
+
+
+def metal(compiler, tmp_path, source):
+    dump = tmp_path / 'metal'
+    dump.mkdir()
+    built = subprocess.run([compiler, 'build', source, '--target', 'aarch64-mac', '-o', tmp_path / 'program'],
+                           env=dict(_env(), DEWY_MSL_DUMP=str(dump)), capture_output=True, text=True, timeout=patience(120))
+    assert built.returncode == 0, built.stdout + built.stderr
+    texts = [path.read_text() for path in dump.glob('*.metal')]
+    assert texts
+    return texts
+
+
+def test_metal_text(compiler, tmp_path):  # noqa: F811
+    """Metal binds no reference to a vector's component, so it is lent through a variable; a loop's
+    condition computes a lent place's index on every turn."""
+    source = tmp_path / 'lent.dewy'
+    source.write_text('''W:type=int32<overflow='wrap'>
+P:type=[out:GpuBuffer<float32>]
+raise=(@x:float32):>void=>{x+=1.0}
+less=(@x:W):>bool=>{x-=1; return x >? 0}
+k=(id:int64 u:P):>void=>{
+    if id <? 0 or id >=? u.out.length {return}
+    let v=vec3(1.0 2.0 3.0)
+    raise(@v.y)
+    let xs:array<W length=2>=[W(3) W(4)]
+    let i:W=0
+    let n:int32=int32(xs[0]%4)
+    loop less(@xs[i%2]) { i+=1 }
+    loop j in [0..n) { n=0; v.x+=float32(j) }
+    u.out[id]=v.x+v.y
+}
+main=()=>{ let o=gpu_buffer<float32>(1); dispatch(compute(@k) 1 P(o)); printl(cpu(o)) }
+''')
+    [text] = metal(compiler, tmp_path, source)
+    assert not re.search(r'f_raise_\d+\([^;]*l_v_\d+\.y\)', text), text
+    assert re.search(r'float v0 = a0\.y;\n    f_raise_\d+\(tx, sl_sg_size, sl_sg_id, v0\);\n    a0\.y = v0;', text), text
+    assert re.search(r'while \(f_less_\d+\(tx, sl_sg_size, sl_sg_id, l_xs_\d+\[sl_fmod\(int\(l_i_\d+\)', text), text
+    assert re.search(r'for \(int l_j_\d+ = 0, sl_t(\d+) = l_n_\d+; l_j_\d+ < sl_t\1; l_j_\d+\+\+\)', text), text
+
+
+@pytest.mark.skipif(not shutil.which('spirv-val'), reason='spirv-val checks the SPIR-V modules')
+@pytest.mark.parametrize('case', CASES, ids=lambda p: p.stem)
+def test_spirv_is_valid(compiler, tmp_path, case):  # noqa: F811
+    built = subprocess.run([compiler, 'build', case, '-o', tmp_path / 'program'],
+                           env=dict(_env(), DEWY_SPIRV_DUMP=str(tmp_path)), capture_output=True, text=True,
+                           timeout=patience(120))
+    assert built.returncode == 0, built.stdout + built.stderr
+    modules = list(tmp_path.glob('*.spv'))
+    assert modules
+    for module in modules:
+        checked = subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', module], capture_output=True, text=True,
+                                 timeout=patience(30))
+        assert checked.returncode == 0, checked.stdout + checked.stderr

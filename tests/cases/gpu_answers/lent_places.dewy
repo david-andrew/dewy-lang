@@ -1,0 +1,40 @@
+# A place lent with `@` in GPU code: its index is computed once, before the call, which may change
+# what the index reads; and components of a vector are places too.
+$runtime_checks
+W:type=int32<overflow='wrap'>
+R:type=[a:W v:vec3 q:array<W length=3>]
+next=(@i:int32):>int32=>{ if i <? 3 {i+=1}; return i }
+bump=(@x:W):>void=>{x+=7}
+move=(@i:int32 @x:W):>void=>{ if i <? 3 {i+=1}; x+=100 }
+raise=(@x:float32):>void=>{x+=1.0}
+double=(@v:vec2):>void=>{v=v*2.0+vec2(1.0 0.5)}
+roll=(@s:W):>W=>{s=s*1103515245+12345; return (s >> 16)%1000}
+places=(x:W):>W=>{
+    let xs:array<W length=5>=[W(1) W(2) W(3) W(4) W(5)]
+    let i:int32=0
+    bump(@xs[next(@i)%4])
+    move(@i @xs[i%4])
+    let t=xs[0]+xs[1]*10+xs[2]*1000+xs[3]*100000+W(i)
+    let v=vec3(1.0 2.0 3.0)
+    raise(@v.y)
+    double(@v.yz)
+    t+=W(int32(v.x*100.0+v.y*10.0+v.z*4.0))
+    let r=R(x v [W(1) W(2) W(3)])
+    raise(@r.v.z)
+    bump(@r.q[2])
+    let s=x
+    let filled:array<W length=3>=fill(roll(@s) 3)
+    return t+r.q[2]+W(int32(r.v.z*4.0))+filled[0]-filled[1]*2+filled[2]*3+roll(@s)
+}
+P:type=[given:GpuBuffer<W> out:GpuBuffer<W>]
+k=(id:int64 u:P):>void=>{
+    if id >=? 0 and id <? u.given.length and id <? u.out.length {u.out[id]=places(u.given[id])}
+}
+main=()=>{
+    let xs:array<W>=[0 1 2 77]
+    let out=gpu_buffer<W>(4)
+    dispatch(compute(@k) 4 P(gpu_buffer(xs) out))
+    printl(places.(xs))
+    printl(cpu(out))
+    printl(flatten(cpu(places.(gpu(xs)))))
+}

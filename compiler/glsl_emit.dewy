@@ -201,11 +201,16 @@ sl_abs_body=(t:GlslEmitWord un:string):>string=>$unsafe {
     loop j in [0..GlslEmitWord(types.ptr[t].bits)) {cs.push("x.{sw[j]} < 0 ? -uint(x.{sw[j]}) : uint(x.{sw[j]})")}
     "{un}({cs.join(", ")})"
 }
-gl_shift_decls=():>void=>{
-    if not gl_first("shift") {return}
-    gl_decls.push("int sl_shl(int x, int c) \{\n    c &= 63;\n    return c >= 32 ? 0 : x << c;\n}\n")
-    gl_decls.push("int sl_shr(int x, int c) \{\n    c &= 63;\n    return c >= 32 ? x >> 31 : x >> c;\n}\n")
-    gl_decls.push("int sl_shru(int x, int c) \{\n    c &= 63;\n    return c >= 32 ? 0 : int(uint(x) >> uint(c));\n}\n")
+# shifts as on the CPU, by 32 or more leaving nothing (or the sign): Dewy's counts (names ending
+# in "_d") are unsigned, a negative one huge; Jo's are their low 6 bits
+gl_shift_decls=(dewy:bool):>void=>{
+    let name=if dewy {"_d"} else {""}
+    if not gl_first("shift{name}") {return}
+    let count=if dewy {""} else {"    c &= 63;\n"}
+    let far="uint(c) >= 32u"
+    gl_decls.push("int sl_shl{name}(int x, int c) \{\n{count}    return {far} ? 0 : x << c;\n}\n")
+    gl_decls.push("int sl_shr{name}(int x, int c) \{\n{count}    return {far} ? x >> 31 : x >> c;\n}\n")
+    gl_decls.push("int sl_shru{name}(int x, int c) \{\n{count}    return {far} ? 0 : int(uint(x) >> uint(c));\n}\n")
 }
 # x (32 bits) wrapped to the range of a narrower integer type t
 gl_narrow=(x:string t0:GlslEmitWord):>string=>$unsafe {
