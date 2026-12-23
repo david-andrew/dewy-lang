@@ -65,20 +65,26 @@ _fmt_apply=(p:string x:float32):>string=>__format_valid(x p)
 $check_constant _fmt_on_text(p) "cannot format this value"
 _fmt_apply=(p:string x:string):>string=>__format_valid(x p)
 # (an exact fraction, chosen for one alone (call_forward.dewy): its own text under fill,
-# alignment and width alone, on the right as a number's; else the float64 it converts to, which
-# a fixed-point pattern first rounds exactly, half away from zero as exact values round (D31), to
-# the decimals it shows, so `fmt'.2f'(0.075)` is 0.08: the float64 nearest that grid value prints
-# its digits while they fit a float64's 15)
+# alignment and width alone, on the right as a number's; its exact value's digits under a
+# fixed-point pattern, rounded half away from zero as exact values round (D31), so
+# `fmt'.2f'(0.075)` is 0.08; else the float64 it converts to)
 $check_constant _fmt_on_fraction(p) "cannot format this value"
 _fmt_apply=<R>(p:string x:R):>string=>{
     let wide:rational=x
-    __format_valid(_fmt_fraction_float(p wide) p)
+    let decimals=_fmt_fixed_decimals(p)
+    if decimals is? none {return __format_valid(wide as float64 p)}
+    __format_digits(_fmt_fixed_digits(wide decimals p.endswith("%")) p)
 }
-_fmt_fraction_float=(p:string x:rational):>float64=>{
-    let decimals=_fmt_fixed_decimals(p) ?? return x as float64
-    let scale:int=1
+_fmt_fixed_digits=(x:rational decimals:int64 percent:bool):>string=>{
+    let scale:int=if percent {100} else {1}
     loop _ in [0..decimals) {scale*=10}
-    (round(x*scale)/scale) as float64
+    let k=round(x*scale)
+    # (every decimal, and one digit before the point)
+    let digits=__format_valid("{abs(k)}" "0>{decimals+1}")
+    let n=(digits as array<uint8>).length
+    let whole=digits.byte_slice(0 n-decimals)
+    let point=if decimals >? 0 {"."} else {""}
+    "{if k <? 0 {"-"} else {""}}{whole}{point}{digits.byte_slice(n-decimals n)}{if percent {"%"} else {""}}"
 }
 $check_constant _fmt_on_fraction_text(p) "cannot format this value"
 _fmt_apply=<R>(p:string x:R):>string=>__format_valid("{x}" _fmt_right(p))
