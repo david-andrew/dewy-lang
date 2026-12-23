@@ -26,7 +26,7 @@ from p"checker_call_values.dewy" import value_call
 from p"call_forward.dewy" import (fmt_literal_call value_binding_forward value_call_forward)
 from p"expr.dewy" import (IN call_targs callee_at id_breakpoint id_len intrinsic_names intrinsics last_checked release_name relocate_name surface_hidden take_name)
 from p"call_argument_checks.dewy" import (nargs_check)
-from p"call_lookup_context.dewy" import (check_expr_in_module ci decl_in_prelude program_fn_named rational_decl)
+from p"call_lookup_context.dewy" import (call_names_library check_expr_in_module ci decl_in_prelude program_fn_named rational_decl)
 from p"literal_context.dewy" import (finalize_literal is_lit)
 from p"type_expression_forms.dewy" import (expr_as_type)
 from p"call_shape_queries.dewy" import (args_fit call_numeric_member takes_seq)
@@ -404,11 +404,11 @@ call_ident_special_slow=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
         return type_sequence_call(n expected)
     }
     if id_len =? 0 {id_len=intern("len")}
-    if nl =? 1 and nm =? id_len {
+    if nl =? 1 and nm =? id_len and call_names_library(nm) {
         let at:CDWord=prune(check_expr(kid(n 0) 0))
         let a0=last_checked
         set_kid(n 0 a0)
-        if lookup(id_len) =? 0 or syms.ptr[lookup(id_len)].kind =? 'builtin' or decl_in_prelude(CDWord(syms.ptr[lookup(id_len)].decl)) {dewy_len_check(callee false at a0)}
+        dewy_len_check(callee false at a0)
         if is_soa(at) {return check_soa_method(n a0 nm [] expected)}
     }
     # (`named([Png Jpeg])`: a call specialized on a sequence of types, decisions.md batch 7)
@@ -755,7 +755,7 @@ call_name_early_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> ex
         }
     }
     # (provisional, D39 Q2) `stack(rows)` whose rows are known alike: the array, no ShapeMismatch
-    if name =? ci(47 "get") and mod_scope <? 0 and args.length =? 2 and nodes.ptr[args.ptr[0]].kind not=? 'namedarg' and nodes.ptr[args.ptr[1]].kind not=? 'namedarg' and dewy_at(nodes.ptr[n].pos) {
+    if name =? ci(47 "get") and mod_scope <? 0 and args.length =? 2 and (ufcs or call_names_library(name)) and nodes.ptr[args.ptr[0]].kind not=? 'namedarg' and nodes.ptr[args.ptr[1]].kind not=? 'namedarg' and dewy_at(nodes.ptr[n].pos) {
         let a0=args.ptr[0]
         if not has_flag(a0 NF_CHECKED) {
             check_expr(a0 0);
@@ -905,10 +905,17 @@ call_name_sym_slow=(n:CDWord name:CDWord mod_scope:CDWord s:CDWord args:array<in
             if nodes.ptr[args.ptr[0]].kind not=? 'namedarg' {
                 let usym=cd_univ_lookup(name)
                 if usym not=? 0 and (syms.ptr[usym].kind =? 'type_' or syms.ptr[usym].kind =? 'alias_') {
-                    let at:CDWord=prune(check_expr(args.ptr[0] 0))
-                    add_flag(args.ptr[0] NF_CHECKED)
                     let fd:array<int64>=[]
                     collect_fns(name @fd false)
+                    # (a list literal takes its type from an own function's parameter)
+                    if nodes.ptr[args.ptr[0]].kind =? 'array' {
+                        loop d in fd {
+                            let sig=fn_sig(d)
+                            if not decl_in_prelude(d) and sig.params.length >=? 1 and not sig.generic and tkind(representation_type(prune(sig.params.ptr[0]))) =? 'array' {return -1}
+                        }
+                    }
+                    let at:CDWord=prune(check_expr(args.ptr[0] 0))
+                    add_flag(args.ptr[0] NF_CHECKED)
                     let takes=false
                     loop d in fd {
                         let sig=fn_sig(d)
