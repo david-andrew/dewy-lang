@@ -1578,6 +1578,28 @@ main=()=>{
 }
 '''
 
+# compiler/lower_generators.dewy: a loop that yields from an array of owners steps over each element's
+# live byte
+PROGRAMS += r'''
+### lazy-loop-over-owners = 1 / 2 / 3 / 4 / 1 / 2 / 5 / 6 / 7 / 0
+let made:int64=0
+let gone:int64=0
+O=type of [id:int64
+  $__drop__=():>void=>{gone += 1}
+  $__copy__=():>O=>{made += 1 return O[id]}
+]
+mk=(n:int64):>O=>{made += 1 O[n]}
+each=(xs:array<O>):>generator<O> => lazy { loop x in xs {x} mk(4) }
+spread=(xs:array<O>):>generator<O> => lazy { xs... mk(5) }
+kept=(xs:array<O length=2>):>generator<O> => lazy { xs... }
+go=():>void=>{
+  loop v in each([mk(1) mk(2) mk(3)]) {printl(v.id)}
+  loop v in spread([mk(1) mk(2)]) {printl(v.id)}
+  loop v in kept([mk(6) mk(7)]) {printl(v.id)}
+}
+main=()=>{ go() printl"{made - gone}" }
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
