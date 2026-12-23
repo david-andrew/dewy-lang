@@ -1,0 +1,41 @@
+# modes: native native-release web web-release
+# A global built by a block holds what the block left in it, however the block wrote it: at an
+# index known only at run time, in a branch or a loop, through an `@` parameter, or as a choice
+# between two functions. Each record holds a function or a string next to its numbers.
+W:type = int64<overflow='wrap'>
+dbl = (x:W):>W => x * 2
+trp = (x:W):>W => x * 3
+count = (n:W):>W => if n <=? 0 {0} else {count(n - 1) + 1}
+E:type = [k:W f:(W:>W)]
+T:type = [name:string vals:array<W length=4> f:(W:>W)]
+U:type = [name:string es:array<E length=3> z:W]
+Two:type = [a:U b:U]
+
+const looped = {let t = T("x" [1 2 3 4] @dbl); loop i in [0..4) {t.vals[i] = i * 10}; t}
+const indexed = {let t = T("x" [1 2 3 4] @dbl); let k = count(4); if k <? 4 {t.vals[k and 3] = 77} else {t.vals[(k - 3) and 3] = 88}; t}
+const nested = {let u = U("u" [E(1 @dbl) E(2 @dbl) E(3 @dbl)] 5); let k = count(4) and 1; u.es[k + 1].k = 50; u.es[k + 1].f = @trp; u}
+const twice = {let u = U("u" [E(1 @dbl) E(2 @dbl) E(3 @dbl)] 5); loop i in [1..3) {u.es[i].k += 50; u.es[i].f = @trp}; let v = u; v.z = 9; Two(u v)}
+
+choose = ():>T => {let v:W = -4; T("chosen" [v 71 72 v] if v <? 3 {@trp} else {@dbl})}
+const chosen = {let r = choose(); r}
+const chosen_late = E(6 if count(6) >? 4 {@trp} else {@dbl})
+
+set = (@e:E @n:W):>E => {let old = e; e.k = 58; n = 59; old}
+const by_ref = {
+    let e = E(0 @trp)
+    let n:W = 3
+    if count(7) >? 4 {let old = set(@e @n); n += old.k}
+    U("r" [e E(n @dbl) e] n)
+}
+
+show = (name:string a:W b:W c:W d:W e:W):>void => printl"{name}: {a} {b} {c} {d} {e}"
+main = () => {
+    show(looped.name looped.vals[0] looped.vals[1] looped.vals[2] looped.vals[3] looped.f(7))
+    show(indexed.name indexed.vals[0] indexed.vals[1] indexed.vals[2] indexed.vals[3] indexed.f(7))
+    show(nested.name nested.es[1].k nested.es[2].k nested.es[1].f(7) nested.es[2].f(7) nested.z)
+    show(twice.a.name twice.a.es[0].k twice.a.es[1].k twice.a.es[2].k twice.a.es[2].f(7) twice.a.z)
+    show(twice.b.name twice.b.es[0].k twice.b.es[1].k twice.b.es[2].k twice.b.es[2].f(7) twice.b.z)
+    show(chosen.name chosen.vals[0] chosen.vals[1] chosen.vals[2] chosen.vals[3] chosen.f(7))
+    printl(chosen_late.k chosen_late.f(7))
+    show(by_ref.name by_ref.es[0].k by_ref.es[0].f(7) by_ref.es[1].k by_ref.es[1].f(7) by_ref.z)
+}

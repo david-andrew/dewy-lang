@@ -174,6 +174,10 @@ ocg_mark_obj_mut=(w:ReturnIndex obj_lo:ptr<int32> obj_hi:ptr<int32> mutated:ptr<
     else {mutated[w]=uint8(1); obj_done[w]=uint8(1)}
 }
 
+ocg_esc_faddr=(@ctx:OcgCtx lf:int64 r32:int32):>void=>$unsafe {
+    if lf >=? 0 and lf <? ctx.nby {let fk=ctx.rel_by[lf]; if fk >=? 0 and r32 <? ctx.faddr_esc[fk] {ctx.faddr_esc[fk]=r32}}
+}
+
 ocg_poison_init_obj=(@ctx:OcgCtx w:ReturnIndex):>void=>$unsafe {
     if w <? 0 or w >=? ctx.nwords {return}
     let lo=ReturnIndex(ctx.obj_lo[w]); let hi=ReturnIndex(ctx.obj_hi[w])
@@ -182,12 +186,9 @@ ocg_poison_init_obj=(@ctx:OcgCtx w:ReturnIndex):>void=>$unsafe {
     loop x in [x0..x1) {
         ctx.init_esc[x]=uint8(1)
         if ctx.g_kind[x] =? uint8(1) {ocg_mark_obj(ReturnIndex(ctx.g_val[x]) >> 3 ctx.obj_lo ctx.obj_hi ctx.init_esc ctx.nwords)}
+        else if ctx.g_kind[x] =? uint8(2) {ocg_esc_faddr(@ctx ctx.g_val[x] ctx.g_step[x])}
         ctx.g_kind[x]=uint8(3)
     }
-}
-
-ocg_esc_faddr=(@ctx:OcgCtx lf:int64 r32:int32):>void=>$unsafe {
-    if lf >=? 0 and lf <? ctx.nby {let fk=ctx.rel_by[lf]; if fk >=? 0 and r32 <? ctx.faddr_esc[fk] {ctx.faddr_esc[fk]=r32}}
 }
 
 ocg_esc_slot=(@ctx:OcgCtx sl:ptr<OcgSlots> sid:ReturnIndex r32:int32):>void=>$unsafe {
@@ -198,6 +199,19 @@ ocg_esc_slot=(@ctx:OcgCtx sl:ptr<OcgSlots> sid:ReturnIndex r32:int32):>void=>$un
         if k =? uint8(1) {ocg_mark_obj(ReturnIndex(sl[0].sv[sb + sj]) >> 3 ctx.obj_lo ctx.obj_hi ctx.init_esc ctx.nwords)}
         else if k =? uint8(2) {ocg_esc_faddr(@ctx sl[0].sv[sb + sj] r32)}
         sl[0].sk[sb + sj]=uint8(0)
+    }
+}
+
+# An address that becomes a value nothing here follows (an unknown index, a choice, a stored
+# address): any later write or call may go through it, so a global is given up, a function
+# escapes and a slot's words are never known again.
+ocg_lose=(@ctx:OcgCtx k:uint8 v:int64 own:ptr<OcgSlots> csl:ptr<OcgSlots> own_vk:uint8 r32:int32):>void=>$unsafe {
+    if k =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(v) >> 3)}
+    else if k =? uint8(2) {ocg_esc_faddr(@ctx v r32)}
+    else if k =? uint8(6) or k =? uint8(7) {
+        let sl=if k =? own_vk {own} else {csl}
+        let sid=ReturnIndex(v) >> 32
+        if sid >=? 0 and sid <? sl[0].nslots and sl[0].sbase[sid] >=? int32(0) {ocg_esc_slot(@ctx sl sid r32); sl[0].sbase[sid]=int32(-1)}
     }
 }
 
@@ -480,19 +494,29 @@ ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:pt
             ins=ins + 1; continue
         }
         if dead_depth >? 0 {ins=ins + 1; continue}
+        let top=cdepth =? 0 and skip_bsp >=? 999999 and not early
+        if not top and (int64(tinfo[tag]) & 4) not=? 0 {
+            # A path that skips this write keeps the address the name held.
+            let d=ReturnIndex(ins[0].dst)
+            if d >=? 0 and d <? nv {ocg_lose(@ctx vk[d] vv[d] own_sl_p csl own_vk r32)}
+        }
         if tag >=? 81 and tag <=? 87 {
             if tag =? 81 or tag =? 82 or tag =? 87 {let tb=if tag =? 87 {ReturnIndex(0)} else {max(ReturnIndex(0) bsp - 1 - ReturnIndex(ins[0].imm))}; if tb <? skip_bsp {skip_bsp=tb}}
-            else if tag =? 83 {if cdepth =? 0 and skip_bsp >=? 999999 and not early {break}; early=true}
+            else if tag =? 83 {
+                let a=ReturnIndex(ins[0].a)
+                if a >=? 0 and a <? nv {ocg_lose(@ctx vk[a] vv[a] own_sl_p csl own_vk r32)}
+                if cdepth =? 0 and skip_bsp >=? 999999 and not early {break}
+                early=true
+            }
             else if tag =? 84 {if cdepth =? 0 and skip_bsp >=? 999999 and not early {break}}
             else if tag =? 85 {
-                let d=ReturnIndex(ins[0].dst); if d >=? 0 and d <? nv {vk[d]=uint8(0)}
                 let ub=ReturnIndex(ins[0].b); let uc=ReturnIndex(ins[0].c)
-                if ub >=? 0 and ub <? nv and vk[ub] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[ub]) >> 3)}
-                if uc >=? 0 and uc <? nv and vk[uc] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[uc]) >> 3)}
+                if ub >=? 0 and ub <? nv {ocg_lose(@ctx vk[ub] vv[ub] own_sl_p csl own_vk r32)}
+                if uc >=? 0 and uc <? nv {ocg_lose(@ctx vk[uc] vv[uc] own_sl_p csl own_vk r32)}
+                let d=ReturnIndex(ins[0].dst); if d >=? 0 and d <? nv {vk[d]=uint8(0)}
             }
             ins=ins + 1; continue
         }
-        let top=cdepth =? 0 and skip_bsp >=? 999999 and not early
         if tag =? 62 {
             let d=ReturnIndex(ins[0].dst)
             if d >=? 0 and d <? nv {if top {vk[d]=uint8(1); vv[d]=ins[0].imm} else {vk[d]=uint8(0); ocg_poison_init_obj(@ctx ReturnIndex(ins[0].imm) >> 3)}}
@@ -506,7 +530,7 @@ ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:pt
         }
         else if tag =? 61 {
             let d=ReturnIndex(ins[0].dst); let sid=ReturnIndex(ins[0].a)
-            if d >=? 0 and d <? nv {if top and sid >=? 0 and sid <? s_nslots and own_sl_p[0].sbase[sid] >=? int32(0) {vk[d]=own_vk; vv[d]=sid << 32} else {vk[d]=uint8(0)}}
+            if d >=? 0 and d <? nv {if top and sid >=? 0 and sid <? s_nslots and own_sl_p[0].sbase[sid] >=? int32(0) {vk[d]=own_vk; vv[d]=sid << 32} else {vk[d]=uint8(0); ocg_lose(@ctx own_vk sid << 32 own_sl_p csl own_vk r32)}}
         }
         else if tag =? 69 {
             let a0=ReturnIndex(ins[0].a); let a1=a0 + ReturnIndex(ins[0].b)
@@ -519,44 +543,47 @@ ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:pt
                         loop j in [0..((ReturnIndex(s_ssz[sid]) + 7) >> 3)) {own_sl_p[0].sk[sb + j]=fk; own_sl_p[0].sv[sb + j]=0}
                     }
                 }
-                else {let d=item >> 1; if d >=? 0 and d <? nv {if top {vk[d]=uint8(4); vv[d]=0} else {vk[d]=uint8(0)}}}
+                else {let d=item >> 1; if d >=? 0 and d <? nv {if top {vk[d]=uint8(4); vv[d]=0} else {ocg_lose(@ctx vk[d] vv[d] own_sl_p csl own_vk r32); vk[d]=uint8(0)}}}
             }
         }
         else if tag =? 3 {
             let a=ReturnIndex(ins[0].a); let d=ReturnIndex(ins[0].dst)
             if d >=? 0 and d <? nv {
                 if top and a >=? 0 and a <? nv {vk[d]=vk[a]; vv[d]=vv[a]}
-                else {vk[d]=uint8(0); if a >=? 0 and a <? nv and vk[a] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[a]) >> 3 obj_lo obj_hi init_esc nwords)}}
+                else {
+                    if a >=? 0 and a <? nv {if vk[a] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[a]) >> 3 obj_lo obj_hi init_esc nwords)} else {ocg_lose(@ctx vk[a] vv[a] own_sl_p csl own_vk r32)}}
+                    vk[d]=uint8(0)
+                }
             }
         }
         else if tag =? 4 {
             let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b); let d=ReturnIndex(ins[0].dst)
             if d >=? 0 and d <? nv {
-                vk[d]=uint8(0); let ok=false
-                if top and a >=? 0 and a <? nv and b >=? 0 and b <? nv {
-                    if vk[a] =? uint8(4) and vk[b] =? uint8(4) {vk[d]=uint8(4); vv[d]=int64(ReturnIndex(vv[a]) + ReturnIndex(vv[b])); ok=true}
-                    else if (vk[a] =? uint8(1) and vk[b] =? uint8(4)) or (vk[b] =? uint8(1) and vk[a] =? uint8(4)) {vk[d]=uint8(1); vv[d]=vv[a] + vv[b]; ok=true}
-                    else {
-                        let pi=if vk[b] =? uint8(4) {a} else if vk[a] =? uint8(4) {b} else {-1}
-                        let ki=if pi =? a {b} else {a}
-                        if pi >=? 0 and (vk[pi] =? uint8(6) or vk[pi] =? uint8(7)) {
-                            let sl=if vk[pi] =? own_vk {own_sl_p} else {csl}
-                            let sid=ReturnIndex(vv[pi]) >> 32; let noff=(ReturnIndex(vv[pi]) & 0xFFFFFFFF) + ReturnIndex(vv[ki])
-                            if sid >=? 0 and sid <? sl[0].nslots and noff >=? 0 and noff <? ReturnIndex(sl[0].ssz[sid]) {vk[d]=vk[pi]; vv[d]=(sid << 32) | noff; ok=true}
-                        }
+                let ka=if a >=? 0 and a <? nv {vk[a]} else {uint8(0)}; let va=if ka not=? uint8(0) {vv[a]} else {int64(0)}
+                let kb=if b >=? 0 and b <? nv {vk[b]} else {uint8(0)}; let vb=if kb not=? uint8(0) {vv[b]} else {int64(0)}
+                let ok=false
+                if top and ka =? uint8(4) and kb =? uint8(4) {vk[d]=uint8(4); vv[d]=int64(ReturnIndex(va) + ReturnIndex(vb)); ok=true}
+                else if top and ((ka =? uint8(1) and kb =? uint8(4)) or (kb =? uint8(1) and ka =? uint8(4))) {vk[d]=uint8(1); vv[d]=int64(ReturnIndex(va) + ReturnIndex(vb)); ok=true}
+                else if top and (ka =? uint8(4) or kb =? uint8(4)) {
+                    let pk=if kb =? uint8(4) {ka} else {kb}; let pv=ReturnIndex(if kb =? uint8(4) {va} else {vb}); let kv0=ReturnIndex(if kb =? uint8(4) {vb} else {va})
+                    if pk =? uint8(6) or pk =? uint8(7) {
+                        let sl=if pk =? own_vk {own_sl_p} else {csl}
+                        let sid=pv >> 32; let noff=(pv & 0xFFFFFFFF) + kv0
+                        if sid >=? 0 and sid <? sl[0].nslots and noff >=? 0 and noff <? ReturnIndex(sl[0].ssz[sid]) {vk[d]=pk; vv[d]=int64((sid << 32) | noff); ok=true}
                     }
                 }
                 if not ok {
-                    if a >=? 0 and a <? nv and vk[a] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[a]) >> 3 obj_lo obj_hi init_esc nwords)}
-                    if b >=? 0 and b <? nv and vk[b] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[b]) >> 3 obj_lo obj_hi init_esc nwords)}
+                    if ka =? uint8(1) {ocg_mark_obj(ReturnIndex(va) >> 3 obj_lo obj_hi init_esc nwords)} else {ocg_lose(@ctx ka va own_sl_p csl own_vk r32)}
+                    if kb =? uint8(1) {ocg_mark_obj(ReturnIndex(vb) >> 3 obj_lo obj_hi init_esc nwords)} else {ocg_lose(@ctx kb vb own_sl_p csl own_vk r32)}
+                    vk[d]=uint8(0)
                 }
             }
         }
         else if tag =? 5 or tag =? 6 or tag =? 14 or tag =? 19 or tag =? 20 {
             let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b); let d=ReturnIndex(ins[0].dst)
             if tag <=? 14 {
-                if a >=? 0 and a <? nv and vk[a] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[a]) >> 3 obj_lo obj_hi init_esc nwords)}
-                if b >=? 0 and b <? nv and vk[b] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[b]) >> 3 obj_lo obj_hi init_esc nwords)}
+                if a >=? 0 and a <? nv {if vk[a] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[a]) >> 3 obj_lo obj_hi init_esc nwords)} else {ocg_lose(@ctx vk[a] vv[a] own_sl_p csl own_vk r32)}}
+                if b >=? 0 and b <? nv {if vk[b] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[b]) >> 3 obj_lo obj_hi init_esc nwords)} else {ocg_lose(@ctx vk[b] vv[b] own_sl_p csl own_vk r32)}}
             }
             if d >=? 0 and d <? nv {
                 if top and a >=? 0 and a <? nv and b >=? 0 and b <? nv and vk[a] =? uint8(4) and vk[b] =? uint8(4) {
@@ -572,7 +599,7 @@ ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:pt
         }
         else if tag =? 49 or tag =? 52 {
             let a=ReturnIndex(ins[0].a); let d=ReturnIndex(ins[0].dst)
-            if a >=? 0 and a <? nv and vk[a] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[a]) >> 3 obj_lo obj_hi init_esc nwords)}
+            if a >=? 0 and a <? nv {if vk[a] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[a]) >> 3 obj_lo obj_hi init_esc nwords)} else {ocg_lose(@ctx vk[a] vv[a] own_sl_p csl own_vk r32)}}
             if d >=? 0 and d <? nv {
                 if top and a >=? 0 and a <? nv and vk[a] =? uint8(4) {vk[d]=uint8(4); vv[d]=if tag =? 49 {int64(int32<overflow='wrap'>(vv[a]))} else {vv[a] & 0xFFFFFFFF}}
                 else {vk[d]=uint8(0)}
@@ -605,6 +632,11 @@ ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:pt
             let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b)
             let bk=if b >=? 0 and b <? nv {vk[b]} else {uint8(0)}; let bv=if b >=? 0 and b <? nv {vv[b]} else {int64(0)}
             let idxed=(int64(ins[0].c) & 128) not=? 0; let sz=int64(ins[0].c) & 15
+            if bk =? uint8(6) or bk =? uint8(7) {ocg_lose(@ctx bk bv own_sl_p csl own_vk r32)}
+            if idxed {
+                let ud=ReturnIndex(ins[0].dst)
+                if ud >=? 0 and ud <? nv {ocg_lose(@ctx vk[ud] vv[ud] own_sl_p csl own_vk r32)}
+            }
             if a >=? 0 and a <? nv and vk[a] =? uint8(1) {
                 let addr=ReturnIndex(vv[a]) + ReturnIndex(ins[0].imm)
                 if top and not idxed and sz =? 8 and (addr & 7) =? 0 and addr >=? 0 and (addr >> 3) <? nwords {
@@ -642,9 +674,11 @@ ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:pt
                         let w1=if top and not idxed and sz >? 0 and off >=? 0 and off + sz <=? ReturnIndex(sl[0].ssz[sid]) {(off + sz + 7) >> 3} else {(ReturnIndex(sl[0].ssz[sid]) + 7) >> 3}
                         loop wx in [w0..w1) {sl[0].sk[sb + wx]=uint8(0)}
                         if bk =? uint8(1) {ocg_mark_obj(ReturnIndex(bv) >> 3 obj_lo obj_hi init_esc nwords)}
+                        else if bk =? uint8(2) {ocg_esc_faddr(@ctx bv r32)}
                     }
                 }
                 else if bk =? uint8(1) {ocg_mark_obj(ReturnIndex(bv) >> 3 obj_lo obj_hi init_esc nwords)}
+                else if bk =? uint8(2) {ocg_esc_faddr(@ctx bv r32)}
             }
             else {
                 if bk =? uint8(1) {ocg_mark_obj(ReturnIndex(bv) >> 3 obj_lo obj_hi init_esc nwords)}
@@ -653,7 +687,7 @@ ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:pt
         }
         else if tag =? 65 {
             let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b); let sz=ReturnIndex(ins[0].imm)
-            let ak=if a >=? 0 and a <? nv {vk[a]} else {uint8(0)}; let bk=if b >=? 0 and b <? nv {vk[b]} else {uint8(0)}
+            let ak=if a >=? 0 and a <? nv {vk[a]} else {uint8(0)}; let bk=if b >=? 0 and b <? nv {vk[b]} else {uint8(0)}; let kept=false
             if ak =? uint8(1) {
                 let addr=ReturnIndex(vv[a])
                 if top and (addr & 7) =? 0 and (sz & 7) =? 0 and addr >=? 0 and ((addr + sz) >> 3) <=? nwords {
@@ -691,6 +725,7 @@ ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:pt
                             ok_cp=true
                         }
                     }
+                    kept=ok_cp
                     if not ok_cp {loop j in [0..nw) {let dw=w0 + j; if g_kind[dw] =? uint8(1) {ocg_mark_obj(ReturnIndex(g_val[dw]) >> 3 obj_lo obj_hi init_esc nwords)}; g_kind[dw]=uint8(3); g_step[dw]=r32}}
                 }
                 else if top and sz >? 0 and addr >=? 0 and ((addr + sz + 7) >> 3) <=? nwords {
@@ -723,11 +758,14 @@ ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:pt
                         }
                     }
                 }
+                kept=done
                 if not done and dsid >=? 0 and dsid <? dsl[0].nslots and dsl[0].sbase[dsid] >=? int32(0) {
                     let sb=ReturnIndex(dsl[0].sbase[dsid]); loop j in [0..((ReturnIndex(dsl[0].ssz[dsid]) + 7) >> 3)) {dsl[0].sk[sb + j]=uint8(0)}
                 }
             }
-            else if bk =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[b]) >> 3)}
+            # The addresses in words copied where they aren't followed.
+            if not kept and bk =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[b]) >> 3)}
+            else if not kept and (bk =? uint8(6) or bk =? uint8(7)) {ocg_esc_slot(@ctx if bk =? own_vk {own_sl_p} else {csl} ReturnIndex(vv[b]) >> 32 r32)}
         }
         else if tag =? 66 {
             let a=ReturnIndex(ins[0].a); let sz=ReturnIndex(ins[0].imm)
@@ -773,9 +811,8 @@ ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:pt
                     let u=ReturnIndex(args[a0 + j])
                     if u >=? 0 and u <? nv {
                         if vk[u] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[u]) >> 3)}
-                        else if vk[u] =? uint8(2) {ocg_esc_faddr(@ctx vv[u] r32)}
-                        else if vk[u] =? own_vk {ocg_esc_slot(@ctx own_sl_p ReturnIndex(vv[u]) >> 32 r32)}
-                        else if depth >? 0 and vk[u] =? uint8(6) {ocg_esc_slot(@ctx csl ReturnIndex(vv[u]) >> 32 r32)}
+                        else if vk[u] =? uint8(6) or vk[u] =? uint8(7) {ocg_esc_slot(@ctx if vk[u] =? own_vk {own_sl_p} else {csl} ReturnIndex(vv[u]) >> 32 r32)}
+                        else {ocg_lose(@ctx vk[u] vv[u] own_sl_p csl own_vk r32)}
                     }
                 }
                 if tag =? 72 or tag =? 73 {let uc=ReturnIndex(ins[0].c); if uc >=? 0 and uc <? nv and vk[uc] =? uint8(2) {ocg_esc_faddr(@ctx vv[uc] r32)}}
@@ -785,13 +822,9 @@ ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:pt
         else {
             let m=int64(tinfo[tag])
             if (m & 16) =? 0 {
-                let nu=m & 3
-                if nu >=? 1 {
-                    let ua=ReturnIndex(ins[0].a); if ua >=? 0 and ua <? nv and vk[ua] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[ua]) >> 3)}
-                    if nu >=? 2 {
-                        let ub=ReturnIndex(ins[0].b); if ub >=? 0 and ub <? nv and vk[ub] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[ub]) >> 3)}
-                        if nu =? 3 {let uc=ReturnIndex(ins[0].c); if uc >=? 0 and uc <? nv and vk[uc] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[uc]) >> 3)}}
-                    }
+                loop nu in [0..(m & 3)) {
+                    let u=ReturnIndex(if nu =? 0 {ins[0].a} else if nu =? 1 {ins[0].b} else {ins[0].c})
+                    if u >=? 0 and u <? nv {ocg_lose(@ctx vk[u] vv[u] own_sl_p csl own_vk r32)}
                 }
             }
             if (m & 4) not=? 0 {let d=ReturnIndex(ins[0].dst); if d >=? 0 and d <? nv {vk[d]=uint8(0)}}
