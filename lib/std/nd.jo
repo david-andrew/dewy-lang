@@ -708,18 +708,31 @@ mean = (xs: f64[]) -> f64:
 mean = (xs: int[]) -> f64:
     if xs.len() == 0: panic("mean of an empty array")
     f64(sum(xs)) / f64(xs.len())
+mean = (xs: f32[]) -> f32:
+    if xs.len() == 0: panic("mean of an empty array")
+    sum(xs) / f32(xs.len())
 mean = (m: f64[,]) -> f64: mean(m.data)
 mean = (m: int[,]) -> f64: mean(m.data)
 mean[T] = (m: T[,]): mean(m.data)
 # (of other values that subtract and divide, such as quantities: the first moved by the mean
 # difference from it, so temperature points, which do not add, have a mean that is a point;
-# exact values give an exact mean. An empty array has none.)
+# exact values give an exact mean, a narrow or unsigned word's among them. An empty array has
+# none.)
 mean[T] = (xs: T[]):
     if xs.len() == 0: panic("mean of an empty array")
-    first = xs[0]
+    __mean_of(xs, xs.len())
+# (the mean of the n elements of xs, n at least 1)
+__mean_of = (xs: f32[], n: int) -> f32: sum(xs) / f32(n)
+__mean_of[T] = (xs: T[], n: int):
+    when __integer_mode(T) == 0 or __integer_mode(T) == 1: return __dewy_divide(__exact_sum(xs), n)
+    when __integer_mode(T) >= 2 and __integer_mode(T) < 8:
+        exact: __dewy_int = 0
+        loop x in xs: exact += __dewy_int(x)
+        return __dewy_divide(exact, n)
+    first = __at(xs, 0)
     total = first - first
-    loop i in [1..xs.len()): total = total + (xs[i] - first)
-    first + __dewy_divide(total, xs.len())
+    loop i in [1..xs.len()): total = total + (__at(xs, i) - first)
+    first + __dewy_divide(total, n)
 
 # the middle value once sorted (the mean of the two middle ones for an even count; 0 for none)
 median = (xs: f64[]) -> f64:
