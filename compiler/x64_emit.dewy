@@ -6009,6 +6009,8 @@ x_mask_test=(pos:XWord ins:ptr<Ins>):>bool=>$unsafe {
         next_branch=(consumer[0].op =? 'if_' or consumer[0].op =? 'brif') and XWord(consumer[0].a) =? result
     }
     let branch=next_branch and v_live[result].nuse =? 1
+    # A result without a place is read from the compare's own flags by the instruction after it.
+    if vloc[result] =? LOC_NONE and v_live[result].nuse not=? 0 and not branch {return false}
     if branch {x_branch_pos=p2}
     if bt_ok {x_bt_ops(bt_mask  bt_bit  branch)}
     else {x_test_ops(XWord(ins[0].a)  XWord(ins[0].b)  branch)}
@@ -6084,7 +6086,8 @@ x_logic_flag_branch=(pos:XWord d:XWord only_zf:bool=false):>void=>$unsafe {
         return
     }
     if vloc[cd] =? LOC_NONE {
-        fuse_skip=p1
+        # Dead, or read from the compare's own flags by the instruction after it.
+        if v_live[cd].nuse =? 0 {fuse_skip=p1}
         return
     }
     if x_ret_direct(p1 cd) {
