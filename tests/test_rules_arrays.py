@@ -256,6 +256,47 @@ f = (n:int64):>void => {
 main = () => f(5)
 '''
 
+# A matrix's extents in any order multiply to its element count.
+PROGRAMS += r'''
+### reshape-turned = [3/2]/[2/3]
+f = (m:array<int length=[h w]>):>void => {
+    let r = reshape(m w h)
+    let q = reshape(flatten(m) h w)
+    printl("{r.length} {q.length}")
+}
+main = () => f(fill(1 2 3))
+### reshape-stored = [4/2/3]/30
+f = (m:array<int length=[a b c]>):>void => {
+    let xs = flatten(m)
+    if xs.length >? 0 {xs[0] = 7}
+    let r = reshape(xs c a b)
+    printl("{r.length} {sum(r)}")
+}
+main = () => f(fill(1 2 3 4))
+### reshape-repeated !
+f = (m:array<int length=[h w]>):>void => {
+    let r = reshape(m w w)
+    printl("{r.length}")
+}
+main = () => f(fill(1 2 3))
+### reshape-grown !
+f = (m:array<int length=[h w]>):>void => {
+    let xs = flatten(m)
+    xs.push(1)
+    let r = reshape(xs h w)
+    printl("{r.length}")
+}
+main = () => f(fill(1 2 3))
+### reshape-other !
+f = (m:array<int length=[h w]> xs:array<int>):>void => {
+    if xs.length =? m.length[0] {
+        let r = reshape(xs h w)
+        printl("{r.length}")
+    }
+}
+main = () => f(fill(1 2 3) [1 2])
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)

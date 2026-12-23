@@ -1148,6 +1148,34 @@ fact_nd_make=(n:NdWord @s:FactState dims:array<int64> data:NdWord=0 result_type:
     }
     result
 }
+# Whether dims are, in some order, the extents of a matrix whose storage has this length: their
+# product is that length, `reshape(m w h)` of an `m:array<T length=[h w]>` or of its `flatten(m)`.
+# O(projections), with at most four extents compared.
+fact_nd_same_extents=(@s:FactState dims:array<int64> length:NdWord):>bool=>$unsafe {
+    if length <=? 0 or dims.length <? 2 or dims.length >? 4 {return false}
+    let data_name=intern("data")
+    loop pi in [0..s.projections.length) {
+        let p=s.projections[pi]
+        if p.element or p.selector not=? data_name or not is_nd(representation_type(fact_terms[p.base].type)) {continue}
+        let li=fact_projection_find(s p.value (-1) false)
+        if li <? 0 or s.projections[li].value not=? length {continue}
+        let shape=fact_nd_shape(@s p.base)
+        let rank=fact_bound(s fact_project(@s shape (-1) false T_INT))
+        if rank.wide or rank.lo not=? dims.length or rank.hi not=? dims.length {return false}
+        let used:NdWord=0
+        loop dim in dims {
+            let hit=false
+            loop i in [0..dims.length) {
+                if used & (NdWord(1) << i) not=? 0 {continue}
+                let extent=fact_project(@s shape fact_constant(@s i) true T_INT)
+                if extent =? dim or fact_compare(s 'eq' extent dim) =? 1 {used |= NdWord(1) << i  hit=true  break}
+            }
+            if not hit {return false}
+        }
+        return true
+    }
+    false
+}
 fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>$unsafe {
     if kind =? 155 {
         fact_nd_integer_picks(n @s values[0])
@@ -1247,6 +1275,7 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
             if first {product=dim; first=false}
             else {product=fact_arithmetic(@s origin 'star' product dim)}
         }
+        if not zero and fact_nd_same_extents(@s dims length) {product=length}
         fact_nd_need(n @s 'eq' product length "reshape's dimensions multiply to its element count" "change the dimensions so their product equals the number of data elements, or supply data of the requested size");
         return fact_nd_make(n @s dims data)
     }
