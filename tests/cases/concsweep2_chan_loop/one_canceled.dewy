@@ -1,0 +1,27 @@
+# modes: native native-release
+# A cancelled `loop item in ch` gives one `Canceled` and ends, whatever the items are.
+count_canceled = <T>(ch:Channel<T>):>int64 => {
+    let n:int64 = 0
+    loop item in ch {
+        if item is? Canceled {n += 1}
+        if n >? 5 {return n}
+    }
+    n
+}
+
+of_failures = (ch:Channel<Timeout>):>int64 => count_canceled(ch)
+of_unions = (ch:Channel<array<int64> | OutOfMemory>):>int64 => count_canceled(ch)
+of_ints = (ch:Channel<int64>):>int64 => count_canceled(ch)
+
+main = () => {
+    let failures = channel<Timeout>(2)
+    let unions = channel<array<int64> | OutOfMemory>(2)
+    let ints = channel<int64>(2)
+    let got = atomic<int64>(-1)
+    _ = within(5ms () => got.store(of_failures(failures)))
+    printl(got.load)
+    _ = within(5ms () => got.store(of_unions(unions)))
+    printl(got.load)
+    _ = within(5ms () => got.store(of_ints(ints)))
+    printl(got.load)
+}
