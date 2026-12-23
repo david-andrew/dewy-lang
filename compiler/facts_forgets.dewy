@@ -909,6 +909,13 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
             let pt=fact_type(ForgetWord(locals.ptr[fns.ptr[f].params[p[0]]].type))
             let place=if p[1] =? 0 {v} else {fact_record_field(@s v pt p[1])}
             if place =? 0 {continue}
+            if fact_changing() {
+                # (a loop's havoc also stands for no call: the place must have had an element before)
+                let had:ForgetWord=0
+                if p[1] =? 0 {loop pair in lengths {if pair[0] =? p[0] {had=pair[1]; break}}}
+                else {loop entry in record_lengths {if entry[0] =? p[0] and entry[1] =? p[1] {had=entry[2]; break}}}
+                if had =? 0 or fact_bound_ref(@s had).lo <? 1 {continue}
+            }
             let length=fact_project(@s place (-1) false T_INT)
             let b=fact_bound_ref(@s length)
             if not b.wide and b.lo <? 1 {fact_set_bound(@s length FactBound(1 b.hi true))}

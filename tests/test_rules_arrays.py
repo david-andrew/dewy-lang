@@ -164,6 +164,77 @@ main = () => {
 }
 '''
 
+# A loop may run its body no time: what a call in it leaves behind holds after the loop only if it
+# held before. `insert` and a helper that fills its `@` array on every return leave it nonempty.
+PROGRAMS += r'''
+### loop-insert !
+f = (ps:array<int64>):>void => {
+    loop q in ps {ps.insert(q 0)}
+    printl(ps[0])
+}
+main = () => {f([1]) f([])}
+### loop-insert-range !
+f = (ps:array<int64> n:int64):>void => {
+    if ps.length <=? 3 {
+        loop i in [0..n) {ps.insert(1 0)}
+        printl(ps[0])
+    }
+}
+main = () => {f([1] 1) f([] 0)}
+### loop-fill !
+grow = (@xs:array<int64>):>void => {xs = [1 2]}
+f = (ps:array<int64> s:array<int64>):>void => {
+    if ps.length <=? 3 {
+        loop q in s {grow(@ps)}
+        printl(ps[0])
+    }
+}
+main = () => {f([1] [1]) f([] [])}
+### loop-insert-field !
+R:type = [xs:array<int64>]
+f = (r:R s:array<int64>):>void => {
+    if r.xs.length <=? 3 {
+        loop q in s {r.xs.insert(q 0)}
+        printl(r.xs[0])
+    }
+}
+main = () => {f(R[xs=[1]] [1]) f(R[xs=[]] [])}
+### loop-fill-clear !
+grow = (@xs:array<int64>):>void => {xs = [1 2]}
+f = (ps:array<int64> s:array<int64>):>void => {
+    if ps.length >? 0 {
+        loop q in s {grow(@ps) ps.clear()}
+        printl(ps[0])
+    }
+}
+main = () => {f([1] []) f([2] [1])}
+### loop-fill-kept = 1/2/1
+grow = (@xs:array<int64>):>void => {xs = [1 2]}
+f = (ps:array<int64> s:array<int64>):>void => {
+    if ps.length >? 0 {
+        loop q in s {grow(@ps)}
+        printl(ps[0])
+    }
+}
+main = () => {f([1] [1]) f([2] []) f([2] [1])}
+### loop-insert-field-kept = 1/1
+R:type = [xs:array<int64>]
+f = (r:R s:array<int64>):>void => {
+    if r.xs.length >? 0 {
+        loop q in s {r.xs.insert(q 0)}
+        printl(r.xs[0])
+    }
+}
+main = () => {f(R[xs=[1]] []) f(R[xs=[2]] [1])}
+### fill-once = 1
+grow = (@xs:array<int64>):>void => {xs = [1 2]}
+f = (ps:array<int64>):>void => {
+    grow(@ps)
+    printl(ps[0])
+}
+main = () => {f([])}
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
