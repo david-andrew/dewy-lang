@@ -692,6 +692,34 @@ run = ():>void => {
 }
 ''').replace('run = ', OWNER + 'run = ')
 
+# An owner moved out of a local a generator uses between two yields, or out of a part of one its
+# frame holds, is dropped where it went (compiler/copy_ops.dewy).
+PROGRAMS += (r'''
+### generator-moves-owner = 1 / 9 / 1 / 9 / 0 0
+run = ():>void => {
+    let j = k
+    let g = lazy {{let w = mk(j); let z = [w mk(4)]; z[0]} mk(9)}
+    loop y in g {printl("{y.id}")}
+}
+### generator-moves-part = 1 / 5 / 1 / 5 / 0 0
+run = ():>void => {
+    let j = k
+    let g = lazy {{let w:O|string = mk(j); match w {m:O => m _ => mk(8)}} mk(5)}
+    loop y in g {printl("{y.id}")}
+}
+### generator-matches-owner = 1 / 1 / 0 0
+run = ():>void => {
+    let v:O? = mk(1)
+    let g = lazy {(match v {m:O => {m} _ => {mk(3)}})}
+    loop y in g {printl("{y.id}")}
+}
+### generator-left-early = 0 / 0 / 0 0
+run = ():>void => {
+    let g = lazy {loop i in [0..2) {{let w = mk(i); [w][0]}} mk(7)}
+    loop y in g {printl("{y.id}"); break}
+}
+''').replace('run = ', OWNER + 'run = ')
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

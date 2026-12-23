@@ -1321,18 +1321,20 @@ copy_take=(e:CopyWord value:Val t:CopyWord):>Val=>$unsafe {
     }
     Val(v true (-1))
 }
+# A local's value has moved out: nothing drops it where it was. A generator's frame marks the
+# locals it holds; its others (used between two yields only) are like any function's.
+copy_forget_local=(l:CopyWord):>void=>$unsafe {
+    if spawn_owned_capture(cur_fn l) {e_store(env_v CopyWord(local_env_off(int64(l))) - 8 e_iconst(0) 8);}
+    else if fns.ptr[cur_fn].kind =? FK_GENERATOR and CopyWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 {
+        let lt=store_type(l)
+        let loff=CopyWord(local_env_off(int64(l))) + (if is_shared(l) {ptr_size} else {max(tsize(lt) 1)})
+        e_store(env_v loff e_iconst(0) 1);
+    }
+    else if ownership_type(store_type(l)) {owner_forget_slot(CopyWord(locals.ptr[l].offset))}
+}
 copy_forget=(e:CopyWord t:CopyWord):>void=>$unsafe {
     if nodes.ptr[e].kind =? 'ident' {
-        let l=CopyWord(nodes.ptr[e].sym)
-        if spawn_owned_capture(cur_fn l) {
-            e_store(env_v CopyWord(local_env_off(int64(l))) - 8 e_iconst(0) 8);
-        }
-        else if fns.ptr[cur_fn].kind =? FK_GENERATOR {
-            let lt=store_type(l)
-            let loff=CopyWord(local_env_off(int64(l))) + (if is_shared(l) {ptr_size} else {max(tsize(lt) 1)})
-            e_store(env_v loff e_iconst(0) 1);
-        }
-        else {owner_forget_slot(CopyWord(locals.ptr[l].offset))}
+        copy_forget_local(CopyWord(nodes.ptr[e].sym))
     }
     else {
         let key=copy_field(e)
@@ -1356,8 +1358,7 @@ copy_part_root=(e:CopyWord):>CopyWord=>$unsafe {
 # Move a union's or optional's owning alternative out of its dead local: the local's
 # cleanup record is unlinked on this path, so it no longer drops that alternative.
 copy_take_part=(value:Val t:CopyWord root:CopyWord):>Val=>$unsafe {
-    if spawn_owned_capture(cur_fn root) {e_store(env_v CopyWord(local_env_off(int64(root))) - 8 e_iconst(0) 8);}
-    else {owner_forget_slot(CopyWord(locals.ptr[root].offset))}
+    copy_forget_local(root)
     if vc(t) =? VC_AGG {
         let s=new_temp(t)
         let a=e_slot(s)
