@@ -2874,7 +2874,8 @@ with a key that is not an integer (`d[w] = 0` with a string `w`) is a
 dictionary from that key's type to its values'; an integer key leaves it an
 array.
 Aliases also work as type values: a record alias can construct `Alias[42]`,
-and an integer alias exposes `.min` and `.max`. The editor completes these
+an alias of a number, bool or text type converts as the type does (`Ratio(2)` for
+`Ratio:type = float64`), and an integer alias exposes `.min` and `.max`. The editor completes these
 bounds and shows their integer type on hover; `end` inside brackets hovers as
 `int64`.
 
