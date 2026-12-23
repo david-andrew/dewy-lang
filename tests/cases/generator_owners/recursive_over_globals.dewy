@@ -1,0 +1,68 @@
+# A recursive generator that a release build compiles into one function around the loop's body:
+# the body may replace the global that the walk is over, or that a step of it reads.
+$runtime_checks
+from p"@lib/core/rt.jo" import alloc_count
+Tree:type=[name:string kids:array<Tree>]
+start=(n:int64):>Tree=>Tree["r{n}" [Tree["a{n}" [Tree["c{n}" []] Tree["d{n}" []]]] Tree["b{n}" []]]]
+let root=start(0)
+let names:array<string>=["n1" "n2" "n3" "n4"]
+fill_=(n:int64):>array<string>=>[loop i in [0..n) "f{i}"]
+churn=():>void=>{ loop j in [0..30) {let t=fill_(3); if t.length =? 0 {print("?")}} }
+walk=(t:Tree):>generator<string>=>lazy {
+    "{t.name}<"
+    loop k in t.kids {walk(k)...}
+    "{t.name}>"
+}
+suffix=(xs:array<string> i:int64):>generator<string>=>lazy if i <? xs.length {
+    xs[i]
+    suffix(xs i + 1)...
+    xs[i]
+}
+again=(t:Tree n:int64):>generator<string>=>lazy {
+    t.name
+    if n >? 0 {
+        loop k in root.kids {again(k n - 1)...}
+        again(root n - 1)...
+        if root.kids.length >? 0 {again(root.kids[0] n - 1)...}
+    }
+    t.name
+}
+maybe=(t:Tree? s:string):>generator<string>=>lazy if t not=? none {
+    "{t.name}{s}"
+    if t.kids.length >? 0 {maybe(t.kids[0] "{s}+")...} else {maybe(none s)...}
+    if s.length <? 3 {maybe(start(s.length) "{s}-")...}
+    "{t.name}{s}"
+}
+work=():>void=>{
+    root=start(0)
+    names=["n1" "n2" "n3" "n4"]
+    let n:int64=0
+    loop s in walk(root) {
+        n+=1
+        if n =? 2 {root=Tree["new{n}" [Tree["x{n}" []]]]; churn()}
+        print("{s} ")
+    }
+    printl(root.name)
+    n=0
+    loop s in suffix(names 0) { if n <? 12 {names=fill_(4); names.push(s); churn()}; n+=1; print("{s} ") }
+    printl(names)
+    let mine=start(7)
+    let count:int64=0
+    loop i in 0.. and s in walk(mine.kids[0]) { if i =? 1 {mine.kids[0]=Tree["gone" []]}; count+=i; print("{s}{i} ") }
+    printl(count mine.kids[0].name)
+    root=start(1)
+    n=0
+    loop s in again(root 2) { print("{s} "); n+=1; if n % 6 =? 2 {root=start(n); churn()}; print("{s} ") }
+    printl(root.name)
+    loop s in walk(start(3)) { if s =? "d3<" {break}; print("{s} ") }
+    root=start(1)
+    loop s in maybe(root "") { print("{s} "); root=start(9); churn() }
+    printl([walk(start(4))...])
+}
+main=():>void=>{
+    work()
+    let n0=alloc_count
+    work()
+    let n1=alloc_count
+    printl"left {n1 - n0}"
+}

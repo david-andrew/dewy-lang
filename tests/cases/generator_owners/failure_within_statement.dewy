@@ -1,0 +1,70 @@
+# A failure forwarded from inside a statement of a generator: an assignment, a call's
+# argument, a condition or a list, with values of the statement and of the scopes around it to drop.
+$runtime_checks
+from p"@lib/core/rt.jo" import alloc_count
+Bad:type=type of error & [why:string]
+let log:array<string>=[]
+f=(n:int64):>string|Bad=>{ if n >? 6 {return Bad["bad {n}"]}; "v{n}" }
+size=(n:int64):>int64|Bad=>{ if n >? 6 {return Bad["size {n}"]}; n }
+walk=(n:int64):>generator<string|Bad>=>lazy {
+    let names=["first {n}"]
+    defer log.push("end {names}")
+    let last=""
+    loop i in [n..n + 3) {
+        defer log.push("turn {i}")
+        let kept="kept {i}"
+        last=f(i) or_throw
+        last
+        names.push("{kept} {f(i + 1) or_throw}")
+        let both=[kept "{i}" f(i + 2) or_throw]
+        "{both}"
+        if (size(i + 3) or_throw) >? 4 { "big" }
+        if i % 2 =? 0 {
+            let inner=["i{i}"]
+            loop j in [0..2) { inner.push("{j} {f(i + j + 2) or_throw}") }
+            names.push("{inner}")
+        }
+    }
+    names[names.length - 1]
+}
+stop=(n:int64):>generator<string>=>$done lazy {
+    let seen=["s"]
+    defer log.push("stop {seen}")
+    loop i in 0.. {
+        if i =? n {break $done}
+        let t="t{i}"
+        seen.push(t)
+        t
+    }
+}
+show=(g:generator<string|Bad> limit:int64):>void=>{
+    let k:int64=0
+    let out:array<string>=[]
+    loop x in g {
+        match x { s:string => out.push(s) b:Bad => out.push("<{b.why}>") }
+        k+=1
+        if k >=? limit {break}
+    }
+    printl"{out}"
+}
+work=():>void=>{
+    loop n in [0..8) {
+        show(walk(n) 100)
+        show(walk(n) 3)
+        let out:array<string>=[]
+        loop x in walk(n) { match x { s:string => out.push(s) b:Bad => out.push("<{b.why}>") } }
+        printl"{out}"
+        out=[]
+        loop s in stop(n) {out.push(s)}
+        printl"{out} {[stop(n)...]}"
+        printl"{log}"
+        log=[]
+    }
+}
+main=():>void=>{
+    work()
+    let n0=alloc_count
+    work()
+    let n1=alloc_count
+    printl"left {n1 - n0}"
+}
