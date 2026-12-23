@@ -720,6 +720,18 @@ run = ():>void => {
 }
 ''').replace('run = ', OWNER + 'run = ')
 
+# A type test of a member read through an optional receiver ends (compiler/checker_type_tests.dewy).
+PROGRAMS += r'''
+### test-through-optional = false false false false / true false true false / false true false true
+R:type = [w:'a'|'b'|none u:string|int64 v:int64?]
+show = (r:R?):>void => {printl("{r.w is? 'a'} {r.u is? string} {r.u is? 1} {r.v is? 2}")}
+main = () => {
+    show(none)
+    show(R['a' 1 none])
+    show(R['b' "x" 2])
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
