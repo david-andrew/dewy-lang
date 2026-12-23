@@ -840,6 +840,24 @@ main = () => {
 }
 ''').replace('run = ', OWNER + 'run = ')
 
+# Pushes in a row are done together only when none of their values leaves or writes first
+# (compiler/lower_group.dewy).
+PROGRAMS += r'''
+### pushes-with-an-exit = [1] [1 1 2] [2 5]
+main = () => {
+    let k:int64 = 1
+    let xs:array<int64> = []
+    loop _ in [0..3) {xs.push(1) xs.push(if k =? 1 {break} else {2})}
+    let ys:array<int64> = []
+    loop i in [0..2) {ys.push(1) ys.push(if i =? 0 {continue} else {2})}
+    let zs:array<int64> = []
+    let n:int64 = 2
+    zs.push(n)
+    zs.push(if k =? 1 {n = 5; n} else {3})
+    printl("{xs} {ys} {zs}")
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
