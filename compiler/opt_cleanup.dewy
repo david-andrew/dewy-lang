@@ -262,7 +262,12 @@ oc_if_select=(out:ptr<Ins> start:int64 n:int64):>int64=>$unsafe {
                 chosen=oc_tmp()
                 replacement.push(Ins('iconst' 0 int32(zero) 0 0 0 0))
                 replacement.push(Ins('eq' 0 int32(chosen) int32(cond) int32(zero) 0 0))
+                # (one use each, as counted for the rest: an unused definition is dropped)
+                o_regs[zero].nuse=1
+                o_regs[chosen].nuse=1
             }
+            # The guard reads the condition beside the select, which has the branch's use.
+            o_regs[cond].nuse=o_regs[cond].nuse + 1
             replacement.push(Ins('if_' 0 (- 1) int32(chosen) 0 0 0))
             replacement.push(out[(OptWord(j) + OptWord(int64(1)))])
             replacement.push(out[(OptWord(j) + OptWord(int64(2)))])
@@ -286,6 +291,8 @@ oc_if_select=(out:ptr<Ins> start:int64 n:int64):>int64=>$unsafe {
         }
         replacement.push(ins)
     }
+    if out[yes].op not=? 'mov' {o_regs[y].nuse=1}
+    if out[no].op not=? 'mov' {o_regs[z].nuse=1}
     let selected=Ins('select' 0 int32(dst) int32(cond) int32(z) int32(y) 0)
     selected.pos=out[branch].pos
     replacement.push(selected)
