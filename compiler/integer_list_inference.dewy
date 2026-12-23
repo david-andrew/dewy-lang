@@ -9,9 +9,11 @@ from p"expr.dewy" import (IN)
 from p"node_store.dewy" import node_op
 from p"numeric_library_types.dewy" import (is_nd)
 from p"integer_conversions.dewy" import int_fits
+from p"rational_literals.dewy" import (decimal_type)
+from p"rational_types.dewy" import (bundled_rational_type)
 from p"refine_metadata.dewy" import representation_type
 from p"type_ops.dewy" import (dt get_struct_inst is_values mk_array mk_var)
-from p"types.dewy" import (T_BOOL T_FLOAT T_MATH_INT T_STR fields is_int is_union prune structs targ telem tkind type_eq types union_members)
+from p"types.dewy" import (T_BOOL T_MATH_INT T_STR fields is_int is_union prune structs targ telem tkind type_eq types union_members)
 from p"util.dewy" import (err_notes intern name_of)
 from p"checker_state.dewy" import (prelude_sym)
 
@@ -203,7 +205,8 @@ dict_expr_type=(expr:ListWord loops:dict<int64 int64> binds:dict<int64 int64> de
     if k =? 'str_lit' {return T_STR}
     if k =? 'int_lit' {return T_MATH_INT}
     if k =? 'bool_lit' {return T_BOOL}
-    if k =? 'float_lit' {return T_FLOAT}
+    # (a decimal literal is exact where nothing says it is a float)
+    if k =? 'float_lit' {return decimal_type(nodes.ptr[expr].pos)}
     if k =? 'array' and nkids(expr) >? 0 {
         let et=dict_expr_type(kid(expr 0) loops binds depth + 1)
         if et >? 0 {return mk_array(et)}
@@ -223,8 +226,10 @@ dict_expr_type=(expr:ListWord loops:dict<int64 int64> binds:dict<int64 int64> de
         let op=node_op(nodes.ptr[expr].op_ext)
         if (op >=? int32(58) and op <=? int32(65)) or op =? int32(79) {
             let lt=dict_expr_type(ListWord(nodes.ptr[expr].a) loops binds depth + 1)
-            if lt >? 0 {return lt}
-            return dict_expr_type(ListWord(nodes.ptr[expr].b) loops binds depth + 1)
+            let rt=dict_expr_type(ListWord(nodes.ptr[expr].b) loops binds depth + 1)
+            # (`n + 0.5` is a fraction and `x + 1` a float, whichever side says so)
+            if rt >? 0 and (lt <=? 0 or tkind(rt) =? 'float_' or tkind(lt) =? 'int_' and tkind(rt) not=? 'int_') {return rt}
+            return lt
         }
         return 0
     }
@@ -333,6 +338,19 @@ dict_make_map=(key:ListWord value:ListWord):>int64=>$unsafe {
     let vt=if value >? 0 {value} else {mk_var()}
     get_struct_inst(ListWord(syms.ptr[map].ref) [key vt])
 }
+# The numbers a dictionary's values are, or hold in arrays and dictionaries.
+dict_value_leaf=(t0:ListWord):>int64=>$unsafe {
+    let t=t0
+    loop t >? 0 {
+        if tkind(t) =? 'array' or tkind(t) =? 'fixed' {t=representation_type(telem(t))}
+        else if is_map_type(t) {t=representation_type(targ(t 1))}
+        else {break}
+    }
+    t
+}
+# Values not found yet, or decimal literals so far, which a float stored later makes floats.
+dict_open_value=(t:ListWord):>bool=>t =? 0 or bundled_rational_type(dict_value_leaf(t))
+dict_settle_value=(found:ListWord t:ListWord):>int64=>if t >? 0 and (found =? 0 or tkind(dict_value_leaf(t)) =? 'float_') {t} else {found}
 empty_dict_hint=(d:ListWord block:ListWord):>int64=>$unsafe {
     if block =? 0 {return 0}
     let name=ListWord(nodes.ptr[d].name)
@@ -384,10 +402,7 @@ empty_dict_hint=(d:ListWord block:ListWord):>int64=>$unsafe {
                         let key=dict_expr_type(kid(n 0) loops binds 0)
                         if key >? 0 and not is_int(representation_type(key)) {
                             if found_key =? 0 {found_key=key}
-                            if found_val =? 0 {
-                                let vt=dict_expr_type(kid(n 1) loops binds 0)
-                                if vt >? 0 {found_val=vt}
-                            }
+                            if dict_open_value(found_val) {found_val=dict_settle_value(found_val dict_expr_type(kid(n 1) loops binds 0))}
                         }
                     } else if fnm =? "get" and nkids(n) >=? 1 and found_key =? 0 {
                         let key=dict_expr_type(kid(n 0) loops binds 0)
@@ -399,9 +414,9 @@ empty_dict_hint=(d:ListWord block:ListWord):>int64=>$unsafe {
                         let key=dict_expr_type(dict_index_key(recv) loops binds 0)
                         if key >? 0 and not is_int(representation_type(key)) {
                             if found_key =? 0 {found_key=key}
-                            if found_val =? 0 {
+                            if dict_open_value(found_val) {
                                 let et=dict_expr_type(kid(n 0) loops binds 0)
-                                if et >? 0 {found_val=mk_array(et)}
+                                if et >? 0 {found_val=dict_settle_value(found_val mk_array(et))}
                             }
                         }
                     }
@@ -417,10 +432,7 @@ empty_dict_hint=(d:ListWord block:ListWord):>int64=>$unsafe {
                         if found_key =? 0 {return 0}
                     } else {
                         if found_key =? 0 {found_key=key}
-                        if found_val =? 0 and stored.has(n) {
-                            let vt=dict_expr_type(stored[n] loops binds 0)
-                            if vt >? 0 {found_val=vt}
-                        }
+                        if dict_open_value(found_val) and stored.has(n) {found_val=dict_settle_value(found_val dict_expr_type(stored[n] loops binds 0))}
                     }
                 }
             } else if receiver >? 0 and nodes.ptr[receiver].kind =? 'index' and nkids(receiver) <=? 1 and (nkids(receiver) =? 1 or nodes.ptr[receiver].b not=? 0) {
@@ -430,15 +442,16 @@ empty_dict_hint=(d:ListWord block:ListWord):>int64=>$unsafe {
                     let k2=dict_expr_type(dict_index_key(n) loops binds 0)
                     if k1 >? 0 and not is_int(representation_type(k1)) {
                         if found_key =? 0 {found_key=k1}
-                        if found_val =? 0 and k2 >? 0 and not is_int(representation_type(k2)) {
+                        if dict_open_value(found_val) and k2 >? 0 and not is_int(representation_type(k2)) {
                             let v2=if stored.has(n) {dict_expr_type(stored[n] loops binds 0)} else {0}
-                            found_val=dict_make_map(k2 (if v2 >? 0 {v2} else {0}))
+                            found_val=dict_settle_value(found_val dict_make_map(k2 (if v2 >? 0 {v2} else {0})))
                         }
                     }
                 }
             }
         }
-        if found_key not=? 0 and found_val not=? 0 {return dict_make_map(found_key found_val)}
+        # (a float stored after a decimal literal makes it a dictionary of floats)
+        if found_key not=? 0 and not dict_open_value(found_val) {return dict_make_map(found_key found_val)}
         let c=nkids(n) - 1
         loop c >=? 0 {
             stack.push(kid(n c))
