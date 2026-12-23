@@ -7,6 +7,7 @@ from p"check.dewy" import (fns locals)
 from p"checks_thin.dewy" import (value_leaves)
 from p"place_routes.dewy" import (place_scalar_root)
 from p"isolation_ops.dewy" import (isolation_node_children)
+from p"expr.dewy" import (IN)
 # Demanded effect site indexing; shared state has one owner in effects.jo.
 SiteWord:type=int64<overflow='wrap'>
 # Collect result expressions without interpreting loop locals as syntax nodes.
@@ -28,29 +29,40 @@ effect_returns=(n:SiteWord @out:array<int64>):>void=>$unsafe {
         loop i in [0..nk) {effect_returns(SiteWord(lists[l0 + i]) @out);}
     }
 }
-# The local an assignment target writes through field/index selectors, or 0.
-effect_write_root=(q:SiteWord):>int64=>$unsafe {
-    let target:SiteWord=SiteWord(nodes.ptr[q].a)
-    loop nodes.ptr[target].kind =? 'field' or nodes.ptr[target].kind =? 'index' {target=SiteWord(nodes.ptr[target].a)}
+# The local a written place is part of, through its selectors and any test or conversion of
+# what they select, or 0. O(depth).
+effect_target_root=(target0:SiteWord):>int64=>$unsafe {
+    let target=target0
+    loop true {
+        let k=nodes.ptr[target].kind
+        if k not=? 'field' and k not=? 'index' and k not=? 'narrow' and k not=? 'unwrap' and k not=? 'conv' and k not=? 'addr' {break}
+        target=SiteWord(nodes.ptr[target].a)
+    }
     if nodes.ptr[target].kind =? 'ident' and nodes.ptr[target].aux =? int32(1) {return SiteWord(nodes.ptr[target].sym)}
     return 0
+}
+# The local an assignment writes, or an array operation (`fs.push(f)`) may write, or 0.
+effect_write_root=(q:SiteWord):>int64=>$unsafe {
+    if nodes.ptr[q].kind =? 'assign' {return effect_target_root(SiteWord(nodes.ptr[q].a))}
+    if nodes.ptr[q].nlist =? 0 or nodes.ptr[q].aux =? int32(IN.len) {return 0}
+    effect_target_root(SiteWord(lists.ptr[SiteWord(nodes.ptr[q].list)]))
 }
 # Node q's key in site index `kind` (0 writes, 1 scalar writes, 2 uses), or 0.
 effect_site_key=(kind:SiteWord q:SiteWord):>int64=>$unsafe {
     let k=nodes.ptr[q].kind
     if kind =? 2 {return if (k =? 'call' and nodes.ptr[q].aux =? 0 or k =? 'fnref') and nodes.ptr[q].sym >? 0 {SiteWord(nodes.ptr[q].sym)} else {0}}
     if k =? 'vardecl' {return if has_flag(q NF_GLOBAL) or nodes.ptr[q].sym <=? 0 {0} else {SiteWord(nodes.ptr[q].sym)}}
+    if kind =? 0 and (k =? 'assign' or k =? 'intrinsic') {return effect_write_root(q)}
     if k not=? 'assign' {return 0}
-    if kind =? 0 {return effect_write_root(q)}
     let p=place_scalar_root(SiteWord(nodes.ptr[q].a))
     if p.root not=? 'local' {return 0}
     return p.declaration
 }
-# Frozen NK ordinals from node_store.dewy: vardecl=37, assign=38; call=10, fnref=34 (256-entry uint8-indexed).
+# Frozen NK ordinals from node_store.dewy: intrinsic=36, vardecl=37, assign=38; call=10, fnref=34 (256-entry uint8-indexed).
 const ES_WRITE_TAB:array<uint8 length=256>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
-    0 0 0 0 0 1 1 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 1 1 1 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
@@ -201,15 +213,13 @@ effect_index_build=(kind:SiteWord):>void=>$unsafe {
             if (SiteWord(nq[0].flags) & NF_GLOBAL) =? 0 and nq[0].sym >? 0 {key=SiteWord(nq[0].sym)}
         } else if k =? 'assign' {
             if kind =? 0 {
-                let target:SiteWord=SiteWord(nq[0].a)
-                loop np[target].kind =? 'field' or np[target].kind =? 'index' {target=SiteWord(np[target].a)}
-                if np[target].kind =? 'ident' and np[target].aux =? int32(1) {key=SiteWord(np[target].sym)}
+                key=effect_write_root(q)
             } else {
                 let p=place_scalar_root(SiteWord(nq[0].a))
                 if p.root =? 'local' {key=p.declaration}
                 np=nodes.ptr
             }
-        }
+        } else if kind =? 0 {key=effect_write_root(q)}
         if key <=? 0 {continue}
         if key >=? hlen {
             effect_ix_heads.ptr[kind].resize(key + 1);
@@ -256,7 +266,7 @@ effect_sites=(kind:SiteWord key:SiteWord):>array<int64>=>$unsafe {
         }
         loop q in [1..nodes.length) {
             let k=nodes.ptr[q].kind
-            if (k =? 'vardecl' or k =? 'assign') and effect_site_key(kind q) =? key {out.push(q);}
+            if (k =? 'vardecl' or k =? 'assign' or k =? 'intrinsic') and effect_site_key(kind q) =? key {out.push(q);}
         }
         return out
     }

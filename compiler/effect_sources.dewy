@@ -6,10 +6,11 @@ from p"effects.dewy" import (EffectObligation effect_contracts effect_final effe
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_PARAM LF_SHARED fns locals)
 from p"checks_thin.dewy" import (check_fn_body value_leaves)
 from p"ast.dewy" import (NF_GENERIC NF_GLOBAL has_flag kid nkids nodes)
+from p"expr.dewy" import (IN)
 from p"effect_contracts.dewy" import (callable_base callable_contract mk_callable_contract)
 from p"effect_graph.dewy" import (effect_function_row)
 from p"effect_lattice.dewy" import (effect_intern effect_join effect_top place_base)
-from p"effect_sites.dewy" import (effect_returns effect_write_sites)
+from p"effect_sites.dewy" import (effect_returns effect_target_root effect_write_sites)
 from p"types.dewy" import (telem tkind types)
 from p"type_ops.dewy" import (fixed_len mk_array mk_fixed mk_opt)
 from p"checks_thin_expr.dewy" import (is_fn_type)
@@ -36,27 +37,40 @@ effect_source_row=(n:EffectSourcesWord path:array<int64>=[] depth:EffectSourcesW
         }
         if EffectSourcesWord(locals.ptr[l].flags) & LF_PARAM not=? 0 {return effect_top()}
         let row:EffectSourcesWord=0
+        let declared=false
         loop q in effect_write_sites(l) {
             let rhs:EffectSourcesWord=0
             let rest=path
-            if nodes.ptr[q].kind =? 'vardecl' and not has_flag(q NF_GLOBAL) and nodes.ptr[q].sym =? int32<overflow='wrap'>(l) {rhs=EffectSourcesWord(nodes.ptr[q].b)}
-            if nodes.ptr[q].kind =? 'assign' {
-                let target:EffectSourcesWord=EffectSourcesWord(nodes.ptr[q].a)
+            let site=nodes.ptr[q].kind
+            if site =? 'vardecl' and not has_flag(q NF_GLOBAL) and nodes.ptr[q].sym =? int32<overflow='wrap'>(l) {
+                # (`let [f g] = ...`: the part's value is not named here)
+                if nodes.ptr[q].b =? 0 {return effect_top()}
+                declared=true
+                rhs=EffectSourcesWord(nodes.ptr[q].b)
+            }
+            if site =? 'assign' or site =? 'intrinsic' {
+                let target:EffectSourcesWord=if site =? 'assign' {EffectSourcesWord(nodes.ptr[q].a)} else {kid(q 0)}
+                if effect_target_root(target) not=? l {continue}
+                let id=if site =? 'intrinsic' {int64(nodes.ptr[q].aux)} else {int64(-1)}
                 let selectors:array<int64>=[]
-                loop nodes.ptr[target].kind =? 'field' or nodes.ptr[target].kind =? 'index' {
-                    selectors.insert(0 if nodes.ptr[target].kind =? 'field' {EffectSourcesWord(nodes.ptr[target].aux)} else {-1});
+                loop nodes.ptr[target].kind not=? 'ident' {
+                    let tk=nodes.ptr[target].kind
+                    # (a place reached through a tested or converted value: its path is not a list of fields)
+                    if tk not=? 'field' and tk not=? 'index' {return effect_top()}
+                    selectors.insert(if tk =? 'field' {int64(nodes.ptr[target].aux)} else {int64(-1)} 0);
                     target=EffectSourcesWord(nodes.ptr[target].a)
                 }
-                if nodes.ptr[target].kind =? 'ident' and nodes.ptr[target].aux =? int32<overflow='wrap'>(1) and nodes.ptr[target].sym =? int32<overflow='wrap'>(l) {
-                    let overlap=true
-                    loop i in [0..min(selectors.length path.length)) {
-                        if selectors.ptr[i] not=? path.ptr[i] {overlap=false}
-                    }
-                    if overlap {
-                        if selectors.length >? path.length {return effect_top()}
-                        rhs=EffectSourcesWord(nodes.ptr[q].b)
-                        rest=path[selectors.length..]
-                    }
+                if id =? IN.push {selectors.push(-1)}
+                let overlap=true
+                loop i in [0..min(selectors.length path.length)) {
+                    if selectors.ptr[i] not=? path.ptr[i] {overlap=false}
+                }
+                if overlap {
+                    # (these leave no value in the array that was not there)
+                    if id =? IN.pop or id =? IN.remove or id =? IN.clear or id =? IN.truncate or id =? IN.reserve {continue}
+                    if selectors.length >? path.length or site =? 'intrinsic' and id not=? IN.push and id not=? IN.extend {return effect_top()}
+                    rhs=if site =? 'assign' {EffectSourcesWord(nodes.ptr[q].b)} else {kid(q 1)}
+                    rest=path[selectors.length..]
                 }
             }
             if rhs =? 0 {continue}
@@ -65,6 +79,8 @@ effect_source_row=(n:EffectSourcesWord path:array<int64>=[] depth:EffectSourcesW
             let r=effect_source_row(rhs rest depth + 1)
             row=if row =? 0 {r} else {effect_join(row r)}
         }
+        # (a loop's or a match's own name: its first value is not named by a declaration)
+        if not declared {return effect_top()}
         return if row =? 0 {effect_top()} else {row}
     }
     if path.length >? 0 {

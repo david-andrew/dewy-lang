@@ -422,3 +422,48 @@ main = () => { run([V[2] V[1]]) }
         fine = fine.replace('if gs.length >? 2 { let at = q.argsort.length; ', 'let at = q.argsort.length; if gs.length >? 2 { ')
     at = {'q.argmax': '3', 'q.argmin': '4', 'q.argsort.length': '5'}[call]
     assert outputs(compiler, tmp_path, 'reads', fine) == [[at]] * 3
+
+
+# A function value read back from a record or an array may be any that was stored there: one put
+# in by `push` or `extend`, or in a field of a record inside a record, was not counted.
+STORES = {
+    'push': ('let fs = [@ok]; fs.push(@FN)', 'fs[1]', 'if fs.length >? 1 '),
+    'extend': ('let fs = [@ok]; fs.extend([@FN])', 'fs[1]', 'if fs.length >? 1 '),
+    'push_in_loop': ('let fs = [@ok]; loop i in [0..2) { fs.push(@FN) }', 'fs[1]', 'if fs.length >? 1 '),
+    'push_in_field': ('let n = N[1 R[@ok 2] [@ok]]; n.fs.push(@FN)', 'n.fs[1]', 'if n.fs.length >? 1 '),
+    'pushed_record': ('let ns = [N[1 R[@ok 2] [@ok]]]; ns.push(N[1 R[@FN 2] [@ok]])', 'ns[1].r.f', ''),
+    'inner_field': ('let n = N[1 R[@ok 2] [@ok]]; n.r.f = @FN', 'n.r.f', ''),
+    'inner_field_copied': ('let n = N[1 R[@ok 2] [@ok]]; n.r.f = @FN; let r = n.r', 'r.f', ''),
+    'second_field': ('let q = Q[@ok @ok]; q.b = @FN', 'q.b', ''),
+    'element': ('let fs = [@ok @ok]; fs[1] = @FN', 'fs[1]', ''),
+}
+
+
+@pytest.mark.parametrize('name', STORES)
+def test_function_value_stored_in_a_place(compiler, tmp_path, name):
+    store, place, guard = STORES[name]
+    source = f'''
+let gs:array<int64> = [1 2]
+R:type = [f:(():>int64) k:int64]
+N:type = [k:int64 r:R fs:array<(():>int64)>]
+Q:type = [a:(():>int64) b:(():>int64)]
+hit = ():>int64 => {{ gs.clear(); 1 }}
+ok = ():>int64 => 2
+use = (f:(():>int64 & no_effects)):>void => {{ if gs.length >? 0 {{ let k = f(); printl(gs[0] + k) }} }}
+main = () => {{ {store}; {guard}{{ use(@{place}) }} }}
+'''
+    built = build(compiler, tmp_path, 'hidden', source.replace('FN', 'hit'))
+    assert built.returncode != 0 and 'effect' in built.stderr, built.stderr
+    assert outputs(compiler, tmp_path, 'seen', source.replace('FN', 'ok')) == [['3']] * 3
+
+
+def test_function_value_of_an_unpacked_name(compiler, tmp_path):
+    source = '''
+let gs:array<int64> = [1 2]
+hit = ():>int64 => { gs.clear(); 1 }
+ok = ():>int64 => 2
+use = (f:(():>int64 & no_effects)):>void => { if gs.length >? 0 { let k = f(); printl(gs[0] + k) } }
+main = () => { let [a b] = [@hit @ok]; if gs.length >? 5 { a = @ok }; use(@a) }
+'''
+    built = build(compiler, tmp_path, 'unpacked', source)
+    assert built.returncode != 0 and 'effect' in built.stderr, built.stderr
