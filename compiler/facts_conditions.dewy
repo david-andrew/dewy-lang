@@ -11,11 +11,14 @@ from p"facts.dewy" import (FACT_SUM_TAG FACT_CAP FACT_ELEMENT_SAME_LENGTH FACT_G
 from p"facts_guards.dewy" import (fact_guard_callee)
 from p"predicate_summaries.dewy" import (fact_predicate_callee)
 from p"proofs.dewy" import (ResultEvidence result_active result_contracts)
+from p"fact_pure_memo.dewy" import (fact_pure_selector)
+from p"exact_marks.dewy" import (exact_has_node)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new fact_set_bound ft_begin ft_depth ft_rollback)
 from p"facts_slice_builder.dewy" import (fact_comparison fact_comparison_raw)
 from p"facts_capture.dewy" import (fact_capture fc_text_literal)
 from p"facts_values.dewy" import (fact_domain fact_payload_tag fact_place fact_string_set fact_type fact_project)
 from p"facts_compare.dewy" import (fact_assume fact_compare fact_compare_ref fact_inverse)
+from p"facts_arith.dewy" import (fact_arithmetic)
 from p"facts_text.dewy" import (fact_string_call)
 from p"util.dewy" import (name_of pos_in_lib)
 from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_bound fact_bound_ref fact_slot fact_slot_ref fact_truth fact_truth_ref)
@@ -1179,6 +1182,23 @@ fact_either_snap=(v:ConditionWord @vs:FactState):>FactLeafSnap=>$unsafe {
     }
     FactLeafSnap(0 apb aps (if ahc {ax.lo} else {0}) bpb bps bcv ahc bhc)
 }
+# The projection of base that x is on another path, named in s. A remembered result there
+# (`a + b`, fact_pure_memo) can lie past its node's word: s never evaluated it, so its ends
+# are unknown, not the word's own (`if c >? 5 and a + b >? n {return}` says nothing of
+# whether a later `a + b` fits). O(1) indexed lookups.
+fact_leaf_project=(@s:FactState base:ConditionWord selector:ConditionWord x:ConditionWord):>ConditionWord=>$unsafe {
+    let i=fact_projection_find_ref(@s base selector false)
+    if i >=? 0 {return s.projections.ptr[i].value}
+    let t=fact_terms[x]
+    # (the sum, difference or product of two values s holds is worked out from them there)
+    if fact_pure_selector(selector) and (t.op =? 'plus' or t.op =? 'minus' or t.op =? 'star') and t.origin >? 0 and fact_slot_ref(@s t.a) >=? 0 and fact_slot_ref(@s t.b) >=? 0 {
+        let v=fact_arithmetic(@s t.origin t.op t.a t.b)
+        if v >? 0 {fact_add_projection(@s FactProjection(base selector false v)); return v}
+    }
+    let v=fact_project(@s base selector false t.type)
+    if fact_pure_selector(selector) and (t.origin <=? 0 or exact_has_node(t.origin)) {fact_set_bound(@s v FactBound(wide=true))}
+    v
+}
 fact_leaf_literal_snap=(@s:FactState v:ConditionWord snap:FactLeafSnap truth:bool):>[Tok int64 int64 int64 int64]=>$unsafe {
     let blank:[Tok int64 int64 int64 int64]=[Tok.eof 0 0 0 0]
     let t=fact_terms[v]
@@ -1208,10 +1228,10 @@ fact_leaf_literal_snap=(@s:FactState v:ConditionWord snap:FactLeafSnap truth:boo
     let b_u64=kb =? 0 and fact_type(fact_terms[b].type) =? T_U64
     if a_u64 not=? b_u64 {return blank}
     if fact_slot_ref(@s a) <? 0 and snap.a_pbase >? 0 and fact_slot_ref(@s snap.a_pbase) >=? 0 and s.projections.length <? FACT_CAP {
-        a=fact_project(@s snap.a_pbase snap.a_psel false fact_terms[a].type)
+        a=fact_leaf_project(@s snap.a_pbase snap.a_psel a)
     }
     if kb =? 0 and fact_slot_ref(@s b) <? 0 and snap.b_pbase >? 0 and fact_slot_ref(@s snap.b_pbase) >=? 0 and s.projections.length <? FACT_CAP {
-        b=fact_project(@s snap.b_pbase snap.b_psel false fact_terms[b].type)
+        b=fact_leaf_project(@s snap.b_pbase snap.b_psel b)
     }
     if fact_slot_ref(@s a) <? 0 {
         if not snap.a_has_c {return blank}
@@ -1383,7 +1403,7 @@ fact_leaf_operand=(@s:FactState x:ConditionWord @vs:FactState):>ConditionWord=>{
     if pi <? 0 {return x}
     let p=vs.projections[pi]
     if p.element or fact_slot_ref(@s p.base) <? 0 or s.projections.length >=? FACT_CAP {return x}
-    fact_project(@s p.base p.selector false fact_terms[x].type)
+    fact_leaf_project(@s p.base p.selector x)
 }
 fact_implication=(@s:FactState ante:[Tok int64 int64 int64 int64] then:[Tok int64 int64 int64 int64]):>void=>{
     fact_implications.push(FactImplication(ante[0] ante[2] ante[4] then[0] then[2] then[4] ante[1] | (ante[3] << 1) | (then[1] << 2) | (then[3] << 3)))

@@ -24,15 +24,16 @@ $runtime_checks
 # O(1) indexed projection lookups per evaluation.
 from p"ast.dewy" import (nodes)
 from p"node_store.dewy" import (node_op)
-from p"facts.dewy" import (FACT_CAP FactProjection FactState)
+from p"facts.dewy" import (FACT_CAP FactProjection FactState fact_terms)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_new fact_set_bound)
+from p"facts_compare.dewy" import (fact_open_endpoint)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts_value_queries.dewy" import (fact_bound)
 from p"facts_values.dewy" import (fact_type)
 from p"expression_types.dewy" import (ntype)
 from p"integer_conversions.dewy" import (integer_constant)
-from p"refinement_types.dewy" import (FactBound)
+from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound)
 from p"types.dewy" import (T_BOOL T_U64 T_I8 T_I16 T_I32 T_INT T_MATH_INT T_U8 T_U16 T_U32)
 
 MemoWord:type=int64<overflow='wrap'>
@@ -101,6 +102,8 @@ fact_pure_constant=(s:FactState a:MemoWord):>bool=>{
     let b=fact_bound(s a)
     not b.wide and b.lo =? b.hi
 }
+# (whether a projection's selector is one of these keys)
+fact_pure_selector=(key:MemoWord):>bool=>key <=? FACT_PURE_UNARY and key >? FACT_PURE_CALLS * 2
 # (what a's computation under key gave before in this state, 0 for none)
 fact_pure_find=(s:FactState a:MemoWord key:MemoWord):>MemoWord=>{
     if a <=? 0 or key =? 0 or fact_pure_constant(s a) {return 0}
@@ -120,6 +123,13 @@ fact_pure_join=(@s:FactState before:MemoWord r:MemoWord):>MemoWord=>{
     if r =? 0 or r =? before {return before}
     let x=fact_bound(s before)
     let y=fact_bound(s r)
+    # (r's open end is past a word: `before`, typed as its node's word, has no way to say so)
+    let open=not y.wide and fact_type(fact_terms[before].type) not=? T_MATH_INT and (y.hi =? FACT_MAX and fact_open_endpoint(s r true) or y.lo =? FACT_MIN and fact_open_endpoint(s r false))
+    if x.wide and open {
+        fact_difference(@s before r 0)
+        fact_difference(@s r before 0)
+        return r
+    }
     if not y.wide and y.lo <=? y.hi {
         let lo=if x.wide {y.lo} else {max(x.lo y.lo)}
         let hi=if x.wide {y.hi} else {min(x.hi y.hi)}
