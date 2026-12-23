@@ -1076,6 +1076,35 @@ main = () => {
 }
 '''
 
+# lib/core/rt.jo: a packed array grown into spare room starts each word cleared.
+PROGRAMS += r'''
+### packed-growth-in-used-memory = 0 0 0 0 0 0
+$runtime_checks
+let k = 1
+dirty = ():>void => {
+    let xs:array<int64> = [loop i in [0..40) -1-i]
+    if xs[k] >? 0 {printl("no")}
+}
+run = (n:int64):>array<int64> => {
+    dirty()
+    let f:array<bool length=9> = fill(false 9)
+    let a:array<bool packed=uint8> = f
+    loop _ in [0..n) {a.push(false)}
+    dirty()
+    let b:array<bool packed=uint8> = not (not a)
+    b.resize(n+80)
+    dirty()
+    let c = a[k..9)
+    loop _ in [0..n) {c.insert(false c.length)}
+    [a.count(true) b.count(true) c.count(true)]
+}
+main = () => {
+    let [a b c] = run(100)
+    let [d e f] = run(30)
+    printl("{a} {b} {c} {d} {e} {f}")
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
