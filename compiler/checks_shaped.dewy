@@ -159,6 +159,26 @@ shape_members=(t0:ShapedWord):>array<int64>=>$unsafe {
     if tkind(t) =? 'opt' {return [prune(ShapedWord(types.ptr[t].elem)) T_NONE]}
     [t]
 }
+# Whether an arm's cover c, a member or several (`string|none`), holds member m. O(members).
+shape_holds=(c:ShapedWord m:ShapedWord):>bool=>$unsafe {
+    if type_eq(c m) {return true}
+    if not shape_choice(c) {return false}
+    loop part in shape_members(c) {
+        if type_eq(part m) {return true}
+    }
+    false
+}
+# Whether some of the covers hold each member of c. O(covers x members).
+shape_all_held=(covers:array<int64> c:ShapedWord):>bool=>$unsafe {
+    loop m in shape_members(c) {
+        let held=false
+        loop have in covers {
+            if shape_holds(have m) {held=true; break}
+        }
+        if not held {return false}
+    }
+    true
+}
 # the record type an object pattern names: t itself, or the one member of union
 # (or optional) t with its fields
 shape_record=(p:ShapedWord t0:ShapedWord):>int64=>$unsafe {
@@ -356,6 +376,8 @@ shape_cover=(p:ShapedWord t0:ShapedWord @out:ShapeArm):>void=>$unsafe {
                 out.guard=intervals
             }
         }
+        # (`string|none` over `int64|string|none`: the members it names)
+        else if shape_choice(t) and shape_choice(pt) and shape_all_held([t] pt) {out.member=if shape_all_held([pt] t) {-1} else {pt}}
         else if is_union(t) {
             let part=shape_family_part(p t)
             if part not=? 0 {out.member=part}
@@ -424,9 +446,7 @@ shape_values=(t:ShapedWord @out:array<string>):>void=>{
 shape_reachable=(arm:ShapedWord cover:ShapeArm covered:array<int64> arms:array<ShapeArm>):>void=>$unsafe {
     let member=if cover.field not=? 0 {cover.record} else if cover.gmember not=? 0 {cover.gmember} else {cover.member}
     if member <=? 0 {return}
-    loop c in covered {
-        if type_eq(c member) or is_union(c) and union_index(c member) >=? 0 {fatal(nodes.ptr[arm].pos "this arm is unreachable: earlier arms already match every {dt(member)}")}
-    }
+    if shape_all_held(covered member) {fatal(nodes.ptr[arm].pos "this arm is unreachable: earlier arms already match every {dt(member)}")}
     if cover.field =? 0 or cover.values.length =? 0 {return}
     let have:array<string>=[]
     loop a in arms {
@@ -488,7 +508,7 @@ shape_product_covered=(subject_types:array<int64> rows:array<int64> @missing:str
                 let c=rows[r + i]
                 if c =? -1 {continue}
                 let member=domains[i][at[i]]
-                if c =? 0 or not (type_eq(c member) or is_union(c) and union_index(c member) >=? 0) {
+                if c =? 0 or not shape_holds(c member) {
                     all=false
                     break
                 }
@@ -625,7 +645,7 @@ check_shaped_match=(m:ShapedWord expected:ShapedWord):>int64=>$unsafe {
         loop member in members {
             let done=false
             loop c in covered {
-                if type_eq(c member) or is_union(c) and union_index(c member) >=? 0 {done=true}
+                if shape_holds(c member) {done=true}
             }
             # (guards on an integer member cover it once their values do)
             if not done {
