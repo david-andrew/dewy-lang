@@ -2,17 +2,20 @@ $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
 from p"checker_binding_inputs.dewy" import (binding_leaves)
 from p"checker_scope_symbols.dewy" import (new_sym push_scope_sym scope_mark scope_reset cx_sync)
-from p"ast.dewy" import (clone kid kids nkids nodes)
+from p"ast.dewy" import (NF_CHECKED add_flag clone kid kids nkids nodes)
 from p"callable_checks.dewy" import (simple_arg)
 from p"check.dewy" import (check_scopes ctxs cx)
 from p"checker_expr.dewy" import (check_expr)
+from p"expr.dewy" import (CV)
 from p"checker_state.dewy" import (FnCtx)
 from p"checks_thin.dewy" import (push_type_params)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"literal_context.dewy" import (finalize_literal)
-from p"types.dewy" import (T_VOID telem tkind)
+from p"types.dewy" import T_VOID
+from p"refine.dewy" import refine_active
 from p"refine_metadata.dewy" import ref_has_formals
-from p"refine_rare.dewy" import ref_field_argument
+from p"refine_rare.dewy" import ref_arms_name_formals
+from p"checker_call_convert.dewy" import arg_finish_rest
 from p"node_store.dewy" import (node_d node_mod)
 
 DefaultArgWord:type=int64<overflow='wrap'>
@@ -107,7 +110,10 @@ default_uses_names=(n:DefaultArgWord names:array<int64> hidden:array<int64>=[]):
     false
 }
 
-default_arg=(decl:DefaultArgWord i:DefaultArgWord pt:DefaultArgWord given:array<int64>=[] captured:bool=false targs:array<int64>=[]):>DefaultArgWord=>$unsafe {
+default_check=(aux:DefaultArgWord):>bool=>{
+    aux =? int64(CV.refinement) or aux =? int64(CV.opt) or aux =? int64(CV.union_)
+}
+default_arg=(decl:DefaultArgWord i:DefaultArgWord pt:DefaultArgWord given:array<int64>=[] captured:bool=false targs:array<int64>=[] call:DefaultArgWord=0):>DefaultArgWord=>$unsafe {
     let context=@cx
     let d=clone(DefaultArgWord(nodes.ptr[kid(decl i)].b))
     if given.length >? 0 and not captured {subst_params(d decl given)}
@@ -126,7 +132,18 @@ default_arg=(decl:DefaultArgWord i:DefaultArgWord pt:DefaultArgWord given:array<
         }
     }
     check_expr(d pt);
-    if pt not=? 0 and tkind(pt) =? 'opt' and ref_has_formals(telem(pt)) {ref_field_argument(d pt)}
+    # (finished as a written argument is: a contract naming other parameters, `at:addr<(<?
+    # xs.length)> = 0`, is checked against this call's arguments, by the caller's settings:
+    # the check is the call's, the value stays the default's)
+    if pt not=? 0 and refine_active {
+        let written=nodes.ptr[d].pos
+        if call >? 0 and (ref_has_formals(pt) or ref_arms_name_formals(pt)) {nodes.ptr[d].pos=nodes.ptr[call].pos}
+        add_flag(d NF_CHECKED)
+        arg_finish_rest(d pt false)
+        let value=d
+        loop nodes.ptr[value].kind =? 'conv' and default_check(DefaultArgWord(nodes.ptr[value].aux)) {value=DefaultArgWord(nodes.ptr[value].a)}
+        nodes.ptr[value].pos=written
+    }
     else if pt not=? 0 {coerce(d pt);}
     else {finalize_literal(d);}
     scope_reset(mark)

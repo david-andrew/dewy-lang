@@ -136,7 +136,7 @@ subst_partial = (p: int, bs: mut int[]) -> int:
     p
 param_in_union = (p: int, i: int) -> bool: false
 default_uses_params = (a: int, d: int, i: int) -> bool: nodes[a].kind == .ident
-default_arg = (d: int, i: int, pt: int, given: int[] = [], captured: bool = false, targs: int[] = []) -> int:
+default_arg = (d: int, i: int, pt: int, given: int[] = [], captured: bool = false, targs: int[] = [], call: int = 0) -> int:
     events.push("default:{i}:{pt}:{given}:{captured}:{targs}")
     a = node(.int_lit); nodes[a].type = i32(T_INT)
     a

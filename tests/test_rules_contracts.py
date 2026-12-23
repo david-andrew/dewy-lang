@@ -1,0 +1,72 @@
+"""Rules about contracts (on parameters, results, fields, elements and arms) that claimed too
+much, each with the program that broke it, its variants, and a correct program next to it that
+still compiles."""
+import subprocess
+
+import pytest
+
+from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
+
+REJECTED = {}
+ACCEPTED = {}
+
+# An omitted argument's default was never checked against a contract naming other parameters.
+AT = '''K = 5
+f = %s => %s
+main = () => {
+    let none_:array<int64> = []
+    let two:array<int64> = [1 2]
+    printl(f(%s))
+}
+'''
+DEFAULTS = {
+    'literal': ('(a:int64 b:int64<0 <=? b <=? a> = 5):>int64', '{if a <? 3 {return [5 6 7][b]}  0}', '2', '5', '0\n'),
+    'constant': ('(a:int64 b:int64<0 <=? b <=? a> = K):>int64', '{if a <? 3 {return [5 6 7][b]}  0}', '2', '6', '0\n'),
+    'before': ('(b:int64<0 <=? b <=? a> = 5 a:int64 = 2):>int64', '{if a <? 3 {return [5 6 7][b]}  0}', '', 'a=7', '0\n'),
+    'empty_array': ('(xs:array<int64> i:int64<0 <=? i <? xs.length> = 0):>int64', 'xs[i]', 'none_', 'two', '1\n'),
+    'place': ('(@xs:array<int64> i:int64<0 <=? i <? xs.length> = 0):>int64', 'xs[i]', '@none_', '@two', '1\n'),
+    'text': ('(s:string i:int64<0 <=? i <? s.length> = 1):>string', 's[i]', '"a"', '"ab"', 'b\n'),
+    'generic': ('<T>(xs:array<T> i:int64<0 <=? i <? xs.length> = 1):>T', 'xs[i]', 'none_', 'two', '2\n'),
+    'length': ('(n:int64 xs:array<int64 length =? n> = [1 2]):>int64', '{if n >? 0 {return xs[n - 1]}  0}', '4', '2', '2\n'),
+    'shape': ('(g:array<int64 length=[n]> xs:array<int64 length=[n]> = [1 2]):>int64',
+              '{if g.length >? 0 {return xs[g.length - 1]}  0}', '[7 8 9]', '[7 8]', '2\n'),
+    'optional': ('(a:int64 b:int64<0 <=? b <=? a> | none = 5):>int64',
+                 '{if a <? 3 and b isnt? none {return [5 6 7][b]}  0}', '2', '5', '0\n'),
+    'union': ('(a:int64 b:int64<0 <=? b <=? a> | string = 5):>int64',
+              '{if a <? 3 and b is? int64 {return [5 6 7][b]}  0}', '2', '5', '0\n'),
+}
+for name, (head, body, bad, good, out) in DEFAULTS.items():
+    REJECTED[f'default_{name}'] = AT % (head, body, bad)
+    ACCEPTED[f'default_{name}'] = AT % (head, body, good), out
+REJECTED['default_handle'] = '''f = (a:int64 b:int64<0 <=? b <=? a> = 5):>int64 => {if a <? 3 {return [5 6 7][b]}  0}
+main = () => { let g = @f  printl(g(2)) }
+'''
+REJECTED['default_method'] = '''S:type = [xs:array<int64>
+    at = (i:int64<0 <=? i <? xs.length> = 5):>int64 => xs[i]
+]
+main = () => { let s = S[[1]]  printl(s.at()) }
+'''
+ACCEPTED['default_method'] = REJECTED['default_method'].replace('= 5)', '= 0)'), '1\n'
+
+
+@pytest.mark.parametrize('name', REJECTED)
+def test_rejects_the_wrong_claim(compiler, tmp_path, name):
+    program = tmp_path / 'main.dewy'
+    program.write_text(REJECTED[name])
+    run = subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=patience(30))
+    text = run.stdout + run.stderr
+    assert run.returncode != 0 and any(why in text for why in (
+        'cannot prove', 'violates the declared contract')), text
+
+
+@pytest.mark.parametrize('name', ACCEPTED)
+def test_accepts_the_correct_neighbour(compiler, tmp_path, name):
+    source, output = ACCEPTED[name]
+    program = tmp_path / 'near.dewy'
+    program.write_text(source)
+    built = subprocess.run([compiler, '--internal-proof-check', 'build', program, '-o', tmp_path / 'near'],
+                           capture_output=True, text=True, timeout=patience(60))
+    assert built.returncode == 0, built.stdout + built.stderr
+    ran = subprocess.run([tmp_path / 'near'], capture_output=True, text=True, timeout=patience(20))
+    assert (ran.returncode, ran.stdout) == (0, output)
