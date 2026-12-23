@@ -15,6 +15,7 @@ from p"types.dewy" import (T_BOOL T_MATH_INT T_STR T_U64 fields has_var prune st
 from p"units.dewy" import (quantity_base)
 from p"util.dewy" import (intern name_of)
 from p"node_store.dewy" import (node_mod)
+from p"refine_metadata.dewy" import (representation_type)
 
 ProtocolWord:type=int64<overflow='wrap'>
 record_value_member=(t:ProtocolWord hashing:bool):>ProtocolWord=>$unsafe {
@@ -37,8 +38,12 @@ record_value_member=(t:ProtocolWord hashing:bool):>ProtocolWord=>$unsafe {
     let f=resolve_from_types(protocol_names[0] own ts pos false)
     if f =? 0 {return 0}
     # Helpers pass the record's address directly; conversions belong to explicit calls.
+    # A function that takes only some of t's values, or another type t converts to, is refused:
+    # comparing the values field by field in its place would give another answer than `a =? b`.
     loop pt in fns.ptr[f].ptypes {
-        if not type_eq(pt t) {return 0}
+        if not type_eq(pt t) {
+            fatal(nodes.ptr[ProtocolWord(fns.ptr[f].decl)].pos "'{if hashing {"hash"} else {"__eq__"}}' takes {dt(pt)}, but a {dt(t)} inside another value, or used as a key, needs one that takes any {dt(t)} as it is: write its parameters as {dt(t)}, and handle the values it doesn't expect in the body");
+        }
     }
     let expected=if hashing {T_U64} else {T_BOOL}
     let result=ProtocolWord(fns.ptr[f].ret)
@@ -74,6 +79,15 @@ check_value_members=(t0:ProtocolWord hashing:bool):>void=>$unsafe {
         return
     }
     let k=types.ptr[t].kind
+    # A contract leaves a value's equality and hashing as they are: the type under it has the
+    # functions, and is found by them under either type.
+    if k =? 'refined' {
+        let rep=ProtocolWord(representation_type(t))
+        check_value_members(rep hashing)
+        if hashing {value_hash_fns[t]=value_hash_fns.get(rep) ?? 0}
+        else {value_equal_fns[t]=value_equal_fns.get(rep) ?? 0}
+        return
+    }
     if k =? 'secret' {
         # Implicit equality of a field/element needs its runtime helpers checked
         # before lowering, even without a directly written secret comparison.
@@ -134,7 +148,8 @@ prepare_value_helpers=():>bool=>$unsafe {
     fns.length >? before
 }
 
-note_value_helpers=(t:ProtocolWord hashing:bool=false):>void=>{
+note_value_helpers=(noted:ProtocolWord hashing:bool=false):>void=>{
+    let t=ProtocolWord(representation_type(noted))
     let k=tkind(t)
     if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'struct_' or k =? 'tuple' or k =? 'enum_' or k =? 'quantity' {
         let bit=if hashing {2} else {1}

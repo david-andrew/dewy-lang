@@ -457,6 +457,7 @@ br_struct_binary=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$uns
     }
     if op =? 'eq' or op =? 'ne' {
         if not type_eq(ta tb) {cmp_error(n ta tb)}
+        if nodes.ptr[a].kind not=? 'none_lit' and nodes.ptr[b].kind not=? 'none_lit' {note_value_helpers(ta)}
         nodes.ptr[n].aux = 1
         psite_note(n)
         nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
@@ -782,7 +783,6 @@ binary_rest=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 hint:i
                     return T_BOOL
                 }
                 if tka0 =? 'opt' and nodes.ptr[b0].kind =? 'none_lit' {
-                    note_value_helpers(ta0)
                     nodes.ptr[n].aux = 6
                     let mpf=map_presence_fn(a0)
                     nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext int32<overflow='wrap'>(mpf))
@@ -790,7 +790,6 @@ binary_rest=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 hint:i
                     return T_BOOL
                 }
                 if tkb0 =? 'opt' and nodes.ptr[a0].kind =? 'none_lit' {
-                    note_value_helpers(tb0)
                     nodes.ptr[n].a = int32<overflow='wrap'>(b0)
                     nodes.ptr[n].b = int32<overflow='wrap'>(a0)
                     nodes.ptr[n].aux = 6
@@ -931,8 +930,12 @@ binary_rest_slow=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 h
         fatal(nodes.ptr[n].pos "a type name cannot be used as a value here")
     }
     if is_cmp and (op =? 'eq' or op =? 'ne') {
-        note_value_helpers(ta)
-        note_value_helpers(tb)
+        # (a record's own operator may take it: br_struct_binary notes the ones compared by field.
+        # A test for `none` compares no value)
+        if nodes.ptr[a].kind not=? 'none_lit' and nodes.ptr[b].kind not=? 'none_lit' {
+            if not is_struct_like(ta) {note_value_helpers(ta)}
+            if not is_struct_like(tb) {note_value_helpers(tb)}
+        }
         let tka1=types.ptr[ta].kind
         let tkb1=types.ptr[tb].kind
         if tka1 =? 'opt' and tkb1 not=? 'opt' and tkb1 not=? 'none_lit' and (type_eq(prune(BinaryOperatorChecksWord(types.ptr[ta].elem)) tb) or (is_lit(b) and can_coerce(b tb ta))) {

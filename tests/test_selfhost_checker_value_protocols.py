@@ -9,7 +9,7 @@ pytestmark = pytest.mark.nightly
 
 
 def test_checker_value_protocols_twins(compiler, tmp_path, monkeypatch):  # noqa: F811
-    cases = [p for group in ('protocols', 'union_hash')
+    cases = [p for group in ('protocols', 'union_hash', 'value_operators')
              for p in sorted((ROOT / 'tests/cases' / group).glob('*.dewy'))]
     results = compare_builds(compiler, tmp_path, monkeypatch, ('checker_value_protocols',), cases,
                              flags=((), ('--release',)))
