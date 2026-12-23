@@ -629,6 +629,42 @@ main = () => {
 }
 '''
 
+# A value with a `$__drop__` hook: `count` prints the blocks and the values a function leaves
+# behind, both 0 when each is given back once.
+OWNER = r'''
+from p"@lib/core/rt.jo" import alloc_count
+let k:int64 = 1
+let made:int64 = 0
+let gone:int64 = 0
+O:type = type of [id:int64
+    $__drop__ = ():>void => {gone += 1}
+    $__copy__ = ():>O => {made += 1 return O[id]}
+]
+mk = (n:int64):>O => {made += 1; O[n]}
+main = () => {
+    run()
+    let before = alloc_count()
+    run()
+    printl("{alloc_count() - before} {made - gone}")
+}
+'''
+# A string or an `int` beside an owner in a record is given back too (compiler/lower_helpers.dewy).
+PROGRAMS += (r'''
+### beside-owner = s1 9223372036854775808 u1 / s1 9223372036854775808 u1 / 0 0
+P:type = [a:O s:string n:int t:string?]
+run = ():>void => {
+    let p = P[mk(1) "s{k}" 9223372036854775807 + k "u{k}"]
+    let q = p.copy()
+    q.s = "x{k}"
+    printl("{p.s} {q.n} {p.t}")
+}
+### beside-owner-tuple = t1 / t1 / 0 0
+run = ():>void => {
+    let pair:[O string] = [mk(2) "t{k}"]
+    printl("{pair[1]}")
+}
+''').replace('run = ', OWNER + 'run = ')
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
