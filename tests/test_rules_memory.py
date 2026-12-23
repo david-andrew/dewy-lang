@@ -1556,6 +1556,28 @@ twice=(given:O?):>void=>{
 main=()=>{twice(mk(5)) printl"{made - gone}"}
 '''
 
+# Two copies of a value sharing a box compared equal without a look at a NaN or an `__eq__` in it,
+# where the same value made twice did not.
+PROGRAMS += r'''
+### shared-boxes-are-compared-inside = false false false / true true false / false
+$runtime_checks
+Chain:type=[v:float64 next:Chain?]
+Tag=type of [id:int64 next:Tag?]
+__eq__=(a:Tag b:Tag):>bool=>false
+main=()=>{
+  let bad:float64=0.0/0.0
+  let a=Chain[1.0 Chain[bad none]]
+  let b=a
+  printl"{a =? b} {a =? Chain[1.0 Chain[bad none]]} {a.next =? b.next}"
+  let c=Chain[1.0 Chain[2.0 none]]
+  let d=c
+  printl"{c =? d} {c =? Chain[1.0 Chain[2.0 none]]} {c =? Chain[1.0 none]}"
+  let u:array<Tag>=[Tag[1 Tag[2 none]]]
+  let v=u
+  printl"{u[0].next =? v[0].next}"
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

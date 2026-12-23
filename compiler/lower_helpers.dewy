@@ -522,19 +522,23 @@ helper_boxuniq=(t:LHWord):>void=>$unsafe {
     endc();
     e_ret(r);
 }
-# Only demanded equality helpers ask this indexed type-graph query. Each
+# Only demanded equality helpers ask these indexed type-graph queries. Each
 # query visits reachable types and fields once; recursive boxes terminate.
-eq_has_secret=(t0:LHWord):>bool=>$unsafe {
-    if not secrets_seen {return false}
+eq_has_secret=(t0:LHWord):>bool=>if secrets_seen {eq_reaches(t0 true)} else {false}
+# Whether a value of type t0 always equals itself: it holds no float (a NaN) and no `__eq__`.
+eq_reflexive=(t0:LHWord):>bool=>helper_value_members(t0).length =? 0 and not eq_reaches(t0 false)
+# Whether t0 reaches a secret, or else a float.
+eq_reaches=(t0:LHWord secret:bool):>bool=>$unsafe {
     let work:array<int64>=[t0]
     let seen=dict<int64 bool>()
     loop work.length >? 0 {
         let t=prune(work.pop())
-        if tkind(t) =? 'secret' {return true}
+        if secret and tkind(t) =? 'secret' {return true}
         t=quantity_base(t)
         if seen.has(t) {continue}
         seen[t]=true
         let k=tkind(t)
+        if not secret and (k =? 'float_' or k =? 'vec') {return true}
         if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'box' {work.push(telem(t))}
         else if k =? 'struct_' or k =? 'tuple' {
             loop fo in field_list(t) {work.push(fo[0])}
@@ -833,13 +837,14 @@ eq_member=(t0:LHWord a:LHWord b:LHWord fail:LHWord):>void=>$unsafe {
         }
     }
     if k =? 'box' {
-        # (the same box, or both empty: equal without looking inside)
+        # (the same box, or both empty: equal without looking inside, unless a NaN or an `__eq__`
+        # there may say otherwise)
         let pa=e_load(VI a 0 ptr_size)
         let pb=e_load(VI b 0 ptr_size)
         blk();
         let same=ctl
-        brif_to(e_bin('eq' VI pa pb) same);
         let et=prune(LHWord(types.ptr[t].elem))
+        if eq_reflexive(et) {brif_to(e_bin('eq' VI pa pb) same);}
         let va=box_val(pa et)
         let vb=box_val(pb et)
         if types.ptr[et].kind =? 'opt' {
