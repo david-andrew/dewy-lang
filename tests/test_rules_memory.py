@@ -594,6 +594,39 @@ main = () => {
     let q = last(3)
     match q {e:Odd => {printl("odd"); printl(e.why)} _ => {printl("fine")}}
 }
+### a-body-lowered-twice = 6 0 / 2 0
+# compiler/lower_group.dewy: a fused generator's loop body and a deferred block are lowered at each
+# value and exit; a copy that is a view in one of them is released in the others.
+from p"@lib/core/rt.jo" import alloc_count
+Pair:type = [xs:array<int64> name:string]
+let k:int64 = 1
+let n:int64 = 0
+pulled = ():>void => {
+    let pair = Pair[[4 k] "a{k}"]
+    let gen = lazy {1 2 3}
+    n = 0
+    loop y in gen {let kept = pair; n += kept.name.length}
+}
+deferred = (stop:bool):>void => {
+    let pair = Pair[[4 k] "a{k}"]
+    n = 0
+    defer {let kept = pair; n += kept.xs.length}
+    if stop {return}
+}
+main = () => {
+    pulled()
+    deferred(true)
+    let before = alloc_count()
+    pulled()
+    pulled()
+    let made = alloc_count() - before
+    printl("{n} {made}")
+    let later = alloc_count()
+    deferred(true)
+    deferred(false)
+    let more = alloc_count() - later
+    printl("{n} {more}")
+}
 '''
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
