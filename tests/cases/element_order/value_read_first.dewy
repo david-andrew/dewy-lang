@@ -1,0 +1,81 @@
+# A record, vector, list or text read before something in the same statement changes the variable it is in.
+$runtime_checks
+R:type=[a:int64 b:int64 c:int64]
+M:type=[s:string r:R]
+let G=R[1 2 3]
+let H=M["h{0}" R[4 5 6]]
+let X:array<int64 length=3>=[7 8 9]
+let V:vec3=vec3(1 2 3)
+let N:int64?=5
+let T:(int64 string)=(1 "t{0}")
+let c:int64=0
+fill_=(n:int64):>array<string>=>[loop i in [0..n) "junk{i}{n}"]
+nw=():>int64=>{
+    c+=1
+    G=R[c * 10 c * 10 + 1 c * 10 + 2]
+    H=M["H{c}" R[c c c]]
+    X=[c c + 1 c + 2]
+    V=vec3(float32(c) 0 0)
+    N=if c % 2 =? 0 {c} else {none}
+    T=(c "T{c}")
+    fill_(9).length + c - 9
+}
+nr=():>R=>{ let k=nw(); R[k k k] }
+eqr=(x:R y:int64 z:R):>string=>"{x.a}{x.b}{x.c}/{y}/{z.a}"
+eqx=(x:array<int64 length=3> y:int64):>string=>"{x}/{y}"
+eqv=(x:vec3 y:int64):>string=>"{x.x}{x.y}{x.z}/{y}"
+eqo=(x:int64? y:int64):>string=>"{x ?? (-1)}/{y}"
+Two:type=[l:R m:int64 r:R]
+grow=(@s:string):>string=>{ s="{s}+"; let z=fill_(5); "<{z.length}>" }
+growa=(@a:array<int64>):>int64=>{ a.push(a.length); let z=fill_(5); z.length }
+bump=(@r:R):>int64=>{ r.a+=1; r.a }
+main=():>void=>{
+    loop round in [0..2) {
+        printl(eqr(G nw() G) eqx(X nw()) eqv(V nw()) eqo(N nw()))
+        printl(G =? nr() G =? R[0 0 nw()])
+        let t=Two[G nw() G]
+        printl(t.l t.m t.r)
+        let l=[G nr() G]
+        printl(l)
+        let d=[G -> nw() G -> nw()]
+        printl(d.length)
+        loop [k v] in d {printl(k v)}
+        let (u0 u1 u2)=(G nw() X)
+        printl(u0 u1 u2)
+        printl(V + vec3(float32(nw()) 0 0) V)
+        printl(V .* float32(nw()))
+        printl(N ?? nw() N ?? nw())
+        let o=[X [nw() 0 0] X]
+        printl(o)
+        printl(H.r nw() H.r H.s)
+        printl(if nw() >? 0 {G} else {G} G)
+        let h2=[H.s -> nw() H.s -> nw()]
+        printl(h2)
+        let e=[T nw()]
+        let s="s{round}"
+        printl(s grow(@s) s grow(@s) s)
+        printl"{s}{grow(@s)}{s}"
+        let dd=[s -> grow(@s) s -> grow(@s)]
+        printl(dd)
+        printl(s =? grow(@s) [s grow(@s) s])
+        let a:array<int64>=[1 2]
+        printl(a growa(@a) a)
+        let da=[a.length -> growa(@a) a.length -> growa(@a)]
+        printl(da [a... growa(@a) a...])
+        printl(a[1..] growa(@a) a[1..] a =? [growa(@a)])
+        let r=R[1 2 3]
+        printl(r bump(@r) r)
+        let dr=[r -> bump(@r) r -> bump(@r)]
+        loop [k v] in dr {printl(k v)}
+        let tr=Two[r bump(@r) r]
+        printl(tr.l tr.m tr.r r =? R[bump(@r) 2 3])
+        let q:string?="q{round}"
+        let setq=($capture @q):>string=>{ q=if c >? 0 {"Q{nw()}"} else {none}; "x" }
+        printl(q ?? "n" setq() q ?? "n")
+        let dq=["{q ?? "n"}" -> setq() (q ?? "n") -> setq()]
+        printl(dq)
+        let z="z{round}"
+        let setz=($capture @z):>string=>{ z="Z{nw()}"; "y" }
+        printl([z -> setz() z -> setz()] z =? setz() [z setz() z])
+    }
+}

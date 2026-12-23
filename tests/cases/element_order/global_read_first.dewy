@@ -1,0 +1,108 @@
+# A global read before a call in the same statement that replaces it: the value read is the old one.
+$runtime_checks
+P:type=[s:string xs:array<string> n:int64 o:string? big:int]
+start=():>P=>P["s{1}" ["x{1}" "y{2}" "z{3}"] 7 "opt{1}" 2^90 + 1]
+let G=start()
+let S:string="str{0}"
+let A:array<string>=["a{0}" "b{0}"]
+let I:array<int64>=[1 2 3]
+let D:dict<string string>=['k' -> "v{0}"]
+let O:string?="some{0}"
+let U:string|int64|array<string>=["u{0}" "w{0}"]
+let B:int=2^80
+let F:(():>string)=()=>"fn0"
+let count:int64=0
+fill_=(n:int64):>array<string>=>[loop i in [0..n) "junk{i}{n}"]
+nw=():>int64=>{
+    count+=1
+    G=P["S{count}" ["X{count}"] count none 2^91 + count]
+    S="STR{count}"
+    A=["A{count}" "B{count}" "C{count}"]
+    I=[count * 100 5 5 5 5 5 5 5]
+    D=['k' -> "V{count}" 'j' -> "W{count}"]
+    O="SOME{count}"
+    U="U{count}"
+    B=2^85 + count
+    let c="fn{count}"
+    F=()=>c
+    let t=fill_(20)
+    t.length + count - 20
+}
+reset=():>void=>{
+    G=start()
+    S="str{0}"
+    A=["a{0}" "b{0}"]
+    I=[1 2 3]
+    D=['k' -> "v{0}"]
+    O="some{0}"
+    U=["u{0}" "w{0}"]
+    B=2^80
+    F=()=>"fn0"
+}
+ns=():>string=>"n{nw()}"
+na=():>array<string>=>["n{nw()}"]
+ni=():>array<int64>=>[nw()]
+nb=():>bool=>nw() >? 0
+nB=():>int=>2^81 + nw()
+two=(a:string b:int64):>string=>"{a}/{b}"
+twoa=(a:array<string> b:int64):>string=>"{a}/{b}"
+twop=(a:P b:int64):>string=>"{a.s}{a.xs}{a.o ?? "none"}{a.big}/{b}"
+twod=(a:dict<string string> b:int64):>string=>"{a}/{b}"
+twou=(a:string|int64|array<string> b:int64):>string=>{ match a { s:string => "s{s}/{b}" i:int64 => "i{i}" x:array<string> => "{x}/{b}" } }
+twoo=(a:string? b:int64):>string=>"{a ?? "none"}/{b}"
+Q:type=[a:string b:int64 c:array<string>]
+main=():>void=>{
+    loop round in [0..2) {
+        reset()
+        printl"1 {S}{nw()}{S}"
+        printl"2 {A}{nw()}{A}"
+        printl"3 {two(S nw())} {twoa(A nw())} {twop(G nw())} {twod(D nw())} {twou(U nw())} {twoo(O nw())}"
+        reset()
+        printl("4" G.xs[0] nw() G.xs[0])
+        printl(two(G.xs[0] nw()) two(G.s nw()) twoa(G.xs nw()) twoo(G.o nw()))
+        reset()
+        printl(S =? ns() A =? na() I =? ni())
+        reset()
+        let q=Q[S nw() A]
+        printl(q.a q.b q.c)
+        let (t0 t1 t2)=(S nw() A)
+        printl(t0 t1 t2)
+        let l=[S ns() S]
+        printl(l)
+        let ll=[A na() A]
+        printl(ll)
+        let dd=[S -> nw() S -> nw()]
+        printl(dd)
+        reset()
+        printl(B + nB() B)
+        printl(B * nB() B - nB() B <? nB())
+        reset()
+        let w=[A... ns() A...]
+        printl(w w.length)
+        let v=I .+ ni()[0]
+        printl(v)
+        printl(I[1..] ni() I[1..])
+        reset()
+        printl(D['k'] ns() D['k'])
+        printl(if nb() {S} else {"no"} S)
+        let z=O ?? ns()
+        printl(z O ?? "?")
+        printl(A.join(ns()))
+        printl(S.replace("S" ns()))
+        printl(A.map((x:string)=>"{x}{nw()}"))
+        reset()
+        printl(A.filter((x:string)=>{ let k=nw(); k >? 0 and x.length >? 0 }) A)
+        printl(A.sorted(key=(x:string)=>"{x}{nw()}"))
+        printl(F() nw() F())
+        printl(F().length + nw() F())
+        reset()
+        loop x in A { printl(x nw() x) }
+        loop [k e] in D { printl(k e nw() k e) }
+        reset()
+        match U { x:array<string> => {printl(x nw() x)} s:string => {printl(s)} i:int64 => {printl(i)} }
+        match U { x:array<string> => {printl(x)} s:string => {printl(s nw() s)} i:int64 => {printl(i)} }
+        if O not=? none { let was=O; printl(was nw() was O ?? "gone") }
+        if G.n >=? 0 { let g=G; printl(g.s nw() g.xs g.s) }
+        printl(count)
+    }
+}
