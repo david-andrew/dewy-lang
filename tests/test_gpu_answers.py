@@ -51,6 +51,35 @@ REFUSED = {
 }
 
 
+RECURSIVE = {
+    'itself': 'f=(x:W):>W=>{ if x <=? 1 {return 1}; return x*f(x-1) }',
+    'through another': """g=(x:W):>W=>{ if x <=? 1 {return 1}; return f(x-1)+1 }
+f=(x:W):>W=>{ if x <=? 1 {return 2}; return g(x-1)+3 }""",
+}
+
+
+@pytest.mark.parametrize('target', ['x86_64-linux', 'aarch64-mac', 'wasm32'])
+@pytest.mark.parametrize('run', ['kernel', 'compute'])
+@pytest.mark.parametrize('name', RECURSIVE)
+def test_recursion_is_refused(compiler, tmp_path, name, run, target):  # noqa: F811
+    """No shading language has recursion, and drivers crash on it. (WebAssembly builds run compute
+    functions on the CPU, where it works.)"""
+    if (run, target) == ('compute', 'wasm32'):
+        return
+    call = {'kernel': 'printl(flatten(cpu(f.(gpu([W(1) W(5)])))))',
+            'compute': 'let o=gpu_buffer<W>(8); dispatch(compute(@k) 8 P(o)); printl(cpu(o))'}[run]
+    source = tmp_path / 'recursive.dewy'
+    source.write_text(f"""W:type=int32<overflow='wrap'>
+P:type=[out:GpuBuffer<W>]
+{RECURSIVE[name]}
+k=(id:int64 u:P):>void=>{{ if id >=? 0 and id <? 8 and id <? u.out.length {{u.out[id]=f(W(5))}} }}
+main=()=>{{ {call} }}
+""")
+    built = subprocess.run([compiler, 'build', source, '--target', target, '-o', tmp_path / 'program'], env=_env(),
+                           capture_output=True, text=True, timeout=patience(120))
+    assert built.returncode != 0 and 'is recursive' in built.stderr, built.stdout + built.stderr
+
+
 @pytest.mark.parametrize('name', REFUSED)
 def test_what_shader_words_cannot_answer_is_refused(compiler, tmp_path, name):  # noqa: F811
     """Shader words are 32 bits and wrap: a comparison with a larger number, an unsigned number in a

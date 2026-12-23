@@ -9,7 +9,7 @@ from p"checked_eval.dewy" import (cx_token_values)
 from p"exact.dewy" import (exact_ranges)
 from p"exact_marks.dewy" import (exact_proved)
 from p"expr.dewy" import (CV)
-from p"glsl.dewy" import (gl_done gl_param_copies gl_stage sl_exact_defs sl_proved)
+from p"glsl.dewy" import (gl_done gl_param_copies gl_stage sl_caller sl_calls sl_exact_defs sl_proved)
 from p"glsl_emit.dewy" import (gl_elem_type gl_name)
 from p"types.dewy" import (T_MATH_INT prune types)
 from p"type_ops.dewy" import (dt int_policy)
@@ -218,6 +218,26 @@ sl_i32_range=(lo:int64 hi:int64):>array<int64>=>{
     let unknown:array<int64>=[]
     if lo <? -2147483648 or hi >? 2147483647 {return unknown}
     [lo hi]
+}
+# sl_caller calls f, in call e. A shader has no stack of calls (GLSL, Metal and SPIR-V forbid
+# recursion, and drivers crash on it), so a cycle is an error. O(calls between GPU functions).
+sl_call=(e:GlslWord f:GlslWord):>void=>$unsafe {
+    let known=sl_calls.get(sl_caller) ?? []
+    if f in? known {return}
+    known.push(f)
+    sl_calls[sl_caller]=known
+    let seen:array<int64>=[f]
+    let i=0
+    loop i <? seen.length {
+        if seen[i] =? sl_caller {
+            let nm=name_of(GlslWord(nodes.ptr[GlslWord(fns.ptr[f].decl)].name))
+            gl_err(nodes.ptr[e].pos "this call of `{nm}` is recursive, and a GPU function cannot call itself, directly or through another: write it as a loop, or compute it on the CPU")
+        }
+        loop g in (sl_calls.get(seen[i]) ?? []) {
+            if g not in? seen {seen.push(g)}
+        }
+        i+=1
+    }
 }
 # clamp and sign as the library has them (x < lo: lo, else x > hi: hi, else x; a zero or a NaN is its
 # own sign), where a shader's own leave an answer undefined: clamp's with lo > hi or a NaN, and sign's
