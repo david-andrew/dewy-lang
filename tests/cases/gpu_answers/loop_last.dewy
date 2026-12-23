@@ -1,0 +1,45 @@
+# A loop in GPU code that goes to its type's last value stops there, and one over uint32 values above
+# int32.max runs.
+$runtime_checks
+W:type=int32<overflow='wrap'>
+U:type=uint32<overflow='wrap'>
+P:type=[xs:GpuBuffer<W> ys:GpuBuffer<W> out:GpuBuffer<W>]
+
+turns=(x:W y:W):>W=>{
+    let r:W=0
+    let first:int32=2147483647-int32(uint8(int32(x)%4+4))
+    loop i in [first..2147483647] {
+        if i%3 =? 0 {continue}
+        r=r*31+W(i%100)
+    }
+    let n=uint32(U(y%4)-U(20))
+    let c:int32=0
+    loop i in [0..n) {
+        if i >? 40 {break}
+        if i%2 =? 0 {continue}
+        c+=1
+        if c >? 1000 {break}
+    }
+    loop i in [n..4294967295] {
+        if i%4 =? 1 {continue}
+        c+=100
+        if c >? 100000 {break}
+    }
+    loop i in [int8(120)..int8(127)] {r+=W(i)}
+    return r+W(c)
+}
+k=(id:int64 u:P):>void=>{
+    if id <? 0 or id >=? 6 or id >=? u.xs.length or id >=? u.ys.length or id >=? u.out.length {return}
+    u.out[id]=turns(u.xs[id] u.ys[id])
+}
+main=()=>{
+    let xs:array<W>=[0 7 -7 99 -2147483648 2147483647]
+    let ys:array<W>=[5 -5 999 2 -2147483648 2147483647]
+    let out=gpu_buffer<W>(6)
+    dispatch(compute(@k) 6 P(gpu_buffer(xs) gpu_buffer(ys) out))
+    printl(cpu(out))
+    let expected:array<W>=[]
+    loop i in [0..6) {expected.push(turns(xs[i] ys[i]))}
+    printl(expected)
+    printl(flatten(cpu(turns.(gpu(xs) gpu(ys)))))
+}

@@ -6,16 +6,16 @@ from p"type_ops.dewy" import tsd
 from p"checked_eval.dewy" import cx_token_values
 from p"checked_eval.dewy" import (cx_token)
 from p"@lib/core/str.jo" import (find join split starts_with)
-from p"ast.dewy" import (NF_INCLUSIVE has_flag kid nkids nodes)
+from p"ast.dewy" import (kid nkids nodes)
 from p"check.dewy" import (LF_ALIAS LF_MUTPARAM fns locals modules)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"checks_thin_expr.dewy" import (is_gpu_buffer)
 from p"expr.dewy" import (CV IN)
 from p"gpu_type_checks.dewy" import (gpu_buffer_elem)
-from p"glsl.dewy" import (gl_temps builtin_map gl_decls gl_done gl_done_fns gl_done_structs gl_out gl_param_copies gl_stage sl_aturns_fns sl_caller sl_exact_defs sl_turns_fns sl_tables)
+from p"glsl.dewy" import (gl_temps builtin_map gl_decls gl_done gl_done_fns gl_done_structs gl_out gl_param_copies gl_stage sl_aturns_fns sl_caller sl_exact_defs sl_proved sl_turns_fns sl_tables)
 from p"glsl_emit.dewy" import (gl_float gl_elem_type gl_attrib_comps gl_block gl_float_to_int gl_gbuf_reader gl_narrow gl_floor gl_param_copy gl_sdiv gl_shift_decls gl_stmt_if gl_struct_fields gl_target gl_type gl_udesc gl_zero sl_abs_body)
-from p"glsl_ops.dewy" import (gl_err gl_f64 gl_f64_declared gl_store_check gl_first gl_fn_name gl_local gl_unsigned gl_wrap gl_wrapped ind sl_assign_check sl_call sl_exact_range sl_library_math sl_type sl_word_check)
+from p"glsl_ops.dewy" import (gl_err gl_f64 gl_f64_declared gl_store_check gl_first gl_fn_name gl_local gl_unsigned gl_wrap gl_wrapped ind sl_assign_check sl_call sl_exact_range sl_for_head sl_library_math sl_type sl_word_check)
 from p"type_ops.dewy" import (dt fixed_len is_lib_texture layout)
 from p"types.dewy" import (T_I32 T_MAT4 T_MATH_INT T_VEC4 fields is_float is_vec prune structs tkind tsize types)
 from p"util.dewy" import (name_of)
@@ -131,7 +131,11 @@ gl_stmt=(s:GlslStmtWord depth:GlslStmtWord):>void=>$unsafe {
             let x=gl_target(a pre)
             gl_out.push("{pre}{x} = {gl_arith(bop gl_held(x a GlslStmtWord(nodes.ptr[s].b)) gl_expr(GlslStmtWord(nodes.ptr[s].b)) ta ta ntype(GlslStmtWord(nodes.ptr[s].b)) dewy_at(nodes.ptr[s].pos))};\n")
         }
-        else {gl_out.push("{pre}{gl_expr(a)} {gl_assign_op(op)} {gl_expr(GlslStmtWord(nodes.ptr[s].b))};\n")}
+        else {
+            # (an exact `int` stored to: its value is checked, and each read)
+            if op =? 47 {sl_proved[a]=true}
+            gl_out.push("{pre}{gl_expr(a)} {gl_assign_op(op)} {gl_expr(GlslStmtWord(nodes.ptr[s].b))};\n")
+        }
     }
     else if k =? 'exprstmt' {
         let e=GlslStmtWord(nodes.ptr[s].a)
@@ -172,17 +176,10 @@ gl_stmt=(s:GlslStmtWord depth:GlslStmtWord):>void=>$unsafe {
         if prune(GlslStmtWord(locals.ptr[l].type)) =? T_MATH_INT {sl_exact_defs[l]=s}
         let it=GlslStmtWord(nodes.ptr[s].a)
         let v=gl_local(l)
-        let cmp="<"
-        if has_flag(it NF_INCLUSIVE) {cmp="<="}
-        # (the end is computed once, before the first turn, as on the CPU: the body may change its parts)
         let start=gl_expr(GlslStmtWord(nodes.ptr[it].a))
         let last=gl_expr(GlslStmtWord(nodes.ptr[it].b))
-        if nodes.ptr[GlslStmtWord(nodes.ptr[it].b)].kind not=? 'int_lit' {
-            gl_temps += 1
-            start="{start}, sl_t{gl_temps} = {last}"
-            last="sl_t{gl_temps}"
-        }
-        gl_out.push("{pre}for (int {v} = {start}; {v} {cmp} {last}; {v}++) \{\n")
+        gl_temps += 1
+        gl_out.push("{pre}{sl_for_head(s v start last gl_temps)}")
         gl_block(GlslStmtWord(nodes.ptr[s].b) depth + 1 false)
         gl_out.push("{pre}}\n")
     }

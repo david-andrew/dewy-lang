@@ -219,6 +219,26 @@ sl_i32_range=(lo:int64 hi:int64):>array<int64>=>{
     if lo <? -2147483648 or hi >? 2147483647 {return unknown}
     [lo hi]
 }
+# Whether a counting loop over range `it` may end at its type's last value, which the variable
+# cannot step past: its end is included and not a smaller literal.
+sl_ends_at_max=(it:GlslWord):>bool=>$unsafe {
+    let last=GlslWord(nodes.ptr[it].b)
+    has_flag(it NF_INCLUSIVE) and (nodes.ptr[last].kind not=? 'int_lit' or nodes.ptr[last].ival >=? 2147483647)
+}
+# the head of a counting loop in GLSL and Metal, whose variable v goes from start to last (n: a
+# number for its temporaries). The end is computed once, before the first turn, as on the CPU: the
+# body may change its parts.
+sl_for_head=(s:GlslWord v:string start:string last:string n:GlslWord):>string=>$unsafe {
+    let it=GlslWord(nodes.ptr[s].a)
+    let us=gl_unsigned(GlslWord(locals.ptr[GlslWord(nodes.ptr[s].sym)].type))
+    let word=if us {"uint"} else {""}
+    let cmp=if has_flag(it NF_INCLUSIVE) {"<="} else {"<"}
+    if not us and not sl_ends_at_max(it) and nodes.ptr[GlslWord(nodes.ptr[it].b)].kind =? 'int_lit' {return "for (int {v} = {start}; {v} {cmp} {last}; {v}++) \{\n"}
+    let stop="sl_t{n}"
+    if not sl_ends_at_max(it) {return "for (int {v} = {start}, {stop} = {last}; {word}({v}) {cmp} {word}({stop}); {v}++) \{\n"}
+    # (whether another turn comes is decided before the step, which may wrap)
+    "for (int {v} = {start}, {stop} = {last}, sl_g{n} = int({word}({v}) <= {word}({stop})); sl_g{n} != 0; sl_g{n} = int({word}({v}) < {word}({stop})), {v}++) \{\n"
+}
 # sl_caller calls f, in call e. A shader has no stack of calls (GLSL, Metal and SPIR-V forbid
 # recursion, and drivers crash on it), so a cycle is an error. O(calls between GPU functions).
 sl_call=(e:GlslWord f:GlslWord):>void=>$unsafe {

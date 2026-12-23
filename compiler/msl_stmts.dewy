@@ -10,16 +10,16 @@ from p"type_ops.dewy" import tsd
 from p"checked_eval.dewy" import (cx_token cx_token_values)
 from p"@lib/core/os.jo" import (env write_file)
 from p"@lib/core/str.jo" import (join replace starts_with)
-from p"ast.dewy" import (NF_INCLUSIVE has_flag kid nkids nodes)
+from p"ast.dewy" import (kid nkids nodes)
 from p"check.dewy" import (LF_ALIAS LF_MUTPARAM fns locals modules)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"checks_thin_expr.dewy" import (is_gpu_buffer)
 from p"expr.dewy" import (CV)
 from p"gpu_type_checks.dewy" import (gpu_buffer_elem gpu_f64_call gpu_f64_math gpu_f64_math_error gpu_f64_turns gpu_is_f64)
-from p"glsl.dewy" import (sl_aturns_fns sl_exact_defs sl_turns_fns)
+from p"glsl.dewy" import (sl_aturns_fns sl_exact_defs sl_proved sl_turns_fns)
 from p"glsl_emit.dewy" import (gl_narrow gl_struct_fields)
-from p"glsl_ops.dewy" import (gl_store_check gl_unsigned ind sl_assign_check sl_call sl_exact_range sl_library_math sl_type sl_word_check)
+from p"glsl_ops.dewy" import (gl_store_check gl_unsigned ind sl_assign_check sl_call sl_exact_range sl_for_head sl_library_math sl_type sl_word_check)
 from p"glsl_stmts.dewy" import (gl_binop gl_compound_op gl_lends sl_hypot_body sl_pow_body)
 from p"msl.dewy" import (MlRef ml_bodies ml_protos ml_decls ml_done ml_dumped ml_lref ml_math_names ml_out ml_stage ml_temps ml_utype)
 from p"msl_emit.dewy" import (ml_as ml_block ml_compare ml_field_offset ml_fn ml_gbuf_elem ml_gbuf_store ml_int ml_intrinsic ml_mat_from ml_floor ml_reset ml_sdiv ml_shift_decls ml_target ml_type ml_varyings ml_zero)
@@ -167,6 +167,8 @@ ml_stmt=(s:MslStmtWord depth:MslStmtWord):>void=>$unsafe {
         let ta=prune(ntype(a))
         let b=MslStmtWord(nodes.ptr[s].b)
         if op =? 47 {
+            # (an exact `int` stored to: its value is checked, and each read)
+            sl_proved[a]=true
             ml_out.push("{pre}{ml_target(a pre)} = {ml_expr(b)};\n")
             return
         }
@@ -238,17 +240,10 @@ ml_stmt=(s:MslStmtWord depth:MslStmtWord):>void=>$unsafe {
         if prune(MslStmtWord(locals.ptr[l].type)) =? T_MATH_INT {sl_exact_defs[l]=s}
         let it=MslStmtWord(nodes.ptr[s].a)
         let v=ml_local(l)
-        let cmp="<"
-        if has_flag(it NF_INCLUSIVE) {cmp="<="}
-        # (the end is computed once, before the first turn, as on the CPU: the body may change its parts)
         let start=ml_expr(MslStmtWord(nodes.ptr[it].a))
         let last=ml_expr(MslStmtWord(nodes.ptr[it].b))
-        if nodes.ptr[MslStmtWord(nodes.ptr[it].b)].kind not=? 'int_lit' {
-            ml_temps += 1
-            start="{start}, sl_t{ml_temps} = {last}"
-            last="sl_t{ml_temps}"
-        }
-        ml_out.push("{pre}for (int {v} = {start}; {v} {cmp} {last}; {v}++) \{\n")
+        ml_temps += 1
+        ml_out.push("{pre}{sl_for_head(s v start last ml_temps)}")
         ml_block(MslStmtWord(nodes.ptr[s].b) depth + 1 false)
         ml_out.push("{pre}}\n")
     }
@@ -733,6 +728,13 @@ ml_math=(nm:string e:MslStmtWord):>string=>$unsafe {
         if ml_first("lib_clamp") {ml_decls.push("template <typename T> T sl_clamp(T x, T lo, T hi) \{ return select(select(x, hi, x > hi), lo, x < lo); }\n")}
         let ty=ml_type(t pos)
         return "sl_clamp<{ty}>({args.join(", ")})"
+    }
+    if nm =? "sign" and not ml_is_floaty(t) {
+        # (Metal's own takes only floats; an unsigned number is held in an int)
+        let ty=ml_type(t pos)
+        if gl_unsigned(t) {return "int(({args[0]}) != 0)"}
+        if ml_first("int_sign") {ml_decls.push("template <typename T> T sl_int_sign(T x) \{ return select(select(T(0), T(1), x > 0), T(-1), x < 0); }\n")}
+        return "sl_int_sign<{ty}>({args[0]})"
     }
     if gl_unsigned(t) and (nm =? "min" or nm =? "max" or nm =? "clamp") {
         let us:array<string>=[]

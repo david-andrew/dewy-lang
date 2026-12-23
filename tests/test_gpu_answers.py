@@ -1,7 +1,7 @@
 """GPU functions give the CPU's answers (tests/cases/gpu_answers) on Vulkan, OpenGL ES and the CPU
 fallback: a loop's end computed once, a place lent with `@` found once and before the call, a variable
-read before a call that changes it, shifts by the width or more, and literals above int32.max, and clamp and sign
-of NaN or with the bounds the wrong way round.
+read before a call that changes it, shifts by the width or more, literals above int32.max, clamp and sign
+of NaN or with the bounds the wrong way round, and loops to their type's last value.
 
 The translators are compiler/glsl_ops.dewy, spirv_stmts.dewy, spirv_emit.dewy, glsl_stmts.dewy, glsl_emit.dewy,
 msl_stmts.dewy and msl_emit.dewy; Metal's text is only read here, since running it needs Apple hardware."""
@@ -133,7 +133,18 @@ main=()=>{ let o=gpu_buffer<float32>(1); dispatch(compute(@k) 1 P(o)); printl(cp
     assert not re.search(r'f_raise_\d+\([^;]*l_v_\d+\.y\)', text), text
     assert re.search(r'float v0 = a0\.y;\n    f_raise_\d+\(tx, sl_sg_size, sl_sg_id, v0\);\n    a0\.y = v0;', text), text
     assert re.search(r'while \(f_less_\d+\(tx, sl_sg_size, sl_sg_id, l_xs_\d+\[sl_fmod\(int\(l_i_\d+\)', text), text
-    assert re.search(r'for \(int l_j_\d+ = 0, sl_t(\d+) = l_n_\d+; l_j_\d+ < sl_t\1; l_j_\d+\+\+\)', text), text
+    assert re.search(r'for \(int l_j_\d+ = 0, sl_t(\d+) = l_n_\d+; \(l_j_\d+\) < \(sl_t\1\); l_j_\d+\+\+\)', text), text
+
+
+def test_metal_sign_of_an_integer(compiler, tmp_path):  # noqa: F811
+    """Metal's own sign takes only floats: `sign(i) & 1` did not compile there."""
+    source = tmp_path / 'sign.dewy'
+    source.write_text('''W:type=int32<overflow='wrap'>
+f=(a:W):>int32=>sign(int32(a)) and 1
+main=()=>{ printl(cpu(f.(gpu([W(1) W(2)])))) }
+''')
+    [text] = metal(compiler, tmp_path, source)
+    assert 'sl_int_sign<int>(' in text and not re.search(r'(?<!\w)sign\(', text), text
 
 
 @pytest.mark.skipif(not shutil.which('spirv-val'), reason='spirv-val checks the SPIR-V modules')
