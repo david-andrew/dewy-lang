@@ -886,6 +886,47 @@ main = () => {
 }
 ''').replace('run = ', OWNER + 'run = ')
 
+# The place an expression reads or writes last is still its variable's while the index, the
+# right side or the argument beside it is evaluated (compiler/copy_ops.dewy).
+PROGRAMS += (r'''
+### move-beside-a-place = 1 / 2 / 3 4 / 1 / 2 / 3 4 / 0 0
+$runtime_checks
+take = (v:array<O>):>O => {let q = v; if q.length >? 0 {return q.pop()} mk(9)}
+one = (v:array<O>):>int64 => {let q = v; if q.length >? 0 {q[0] = mk(7)} 1}
+W:type = [a:O b:array<O>]
+second = (w:W):>O => {let q = w; q.a}
+run = ():>void => {
+    let a = [mk(1) mk(2)]
+    a[0] = take(a)
+    let b = [mk(1) mk(2)]
+    printl("{b[one(b) - 1].id}")
+    let c = [mk(1) mk(2)]
+    c.push(take(c))
+    let d = [mk(1) mk(2)]
+    d.extend(d)
+    let e = W[mk(1) [mk(3)]]
+    e.b.push(second(e))
+    let f = [mk(1) mk(2)]
+    printl("{f[one(f)].id}")
+    let g = [mk(1) mk(2)]
+    g.reserve(one(g))
+    let h = [mk(1) mk(2)]
+    let m = [mk(1) mk(2)]
+    h.extend(h)
+    m.push(take(m))
+    printl("{m.length} {h.length}")
+}
+### move-beside-an-index ! implicit costly copy of array<string>
+$explicit_copies
+$runtime_checks
+set = (v:array<string>):>int64 => {let q = v; if q.length >? 0 {q[0] = "z"} 1}
+main = () => {
+    let k:int64 = 1
+    let v = ["a{k}" "b{k}"]
+    printl(v[set(v)])
+}
+''').replace('run = ', OWNER + 'run = ')
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

@@ -704,6 +704,32 @@ copy_kill_local=(l:CopyWord @live:dict<int64 bool>):>void=>$unsafe {
         if copy_fields[i][0] =? l {live.remove(-1 - i);}
     }
 }
+# The ident a place is read through, or 0. O(depth).
+copy_held_root=(n0:CopyWord):>CopyWord=>$unsafe {
+    let n=n0
+    loop n not=? 0 {
+        let k=nodes.ptr[n].kind
+        if k =? 'ident' {return if nodes.ptr[n].aux =? int32(1) {n} else {0}}
+        if k not=? 'field' and k not=? 'index' and k not=? 'narrow' and k not=? 'unwrap' {return 0}
+        n=CopyWord(nodes.ptr[n].a)
+    }
+    0
+}
+# The place n's later operands are evaluated beside, by its ident: the array indexed, the left
+# of a comparison, the place written or changed once the value is there. Its local stays live
+# while they are. 0 for none.
+copy_held_operand=(n:CopyWord):>CopyWord=>$unsafe {
+    let k=nodes.ptr[n].kind
+    if k =? 'index' or k =? 'binary' {
+        let bk=nodes.ptr[CopyWord(nodes.ptr[n].b)].kind
+        if bk =? 'ident' or bk =? 'int_lit' {return 0}
+        let a=CopyWord(nodes.ptr[n].a)
+        return if k =? 'index' or costly_copy(ntype(a)) {copy_held_root(a)} else {0}
+    }
+    if k =? 'intrinsic' and nodes.ptr[n].nlist >? 1 {return copy_held_root(CopyWord(lists.ptr[CopyWord(nodes.ptr[n].list)]))}
+    if k =? 'assign' and nodes.ptr[n].aux =? 0 {return copy_held_root(CopyWord(nodes.ptr[n].a))}
+    0
+}
 copy_live=(n:CopyWord @live:dict<int64 bool>):>void=>$unsafe {
     if n =? 0 {return}
     if copy_proof_budget =? 0 {return}
@@ -840,6 +866,8 @@ copy_live=(n:CopyWord @live:dict<int64 bool>):>void=>$unsafe {
         copy_live(CopyWord(nodes.ptr[n].a) @live)
         return
     }
+    let held=copy_held_operand(n)
+    if held >? 0 {copy_mentions(held @live)}
     if k =? 'call' {
         # Earlier arguments can borrow a root through the whole call, even
         # though their evaluation precedes its lexical last read. Transferring
@@ -1124,6 +1152,8 @@ copy_live_bits=(n:CopyWord @live:CopyU64):>void=>$unsafe {
         copy_live_bits(CopyWord(nd[0].a) @live)
         return
     }
+    let held=copy_held_operand(n)
+    if held >? 0 {copy_mentions_bits(held @live)}
     if k =? 'call' {
         let nk=CopyWord(nd[0].nlist)
         let lbase=CopyWord(nd[0].list)
