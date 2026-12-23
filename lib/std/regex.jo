@@ -565,8 +565,8 @@ __re_close = (code: *int, on: *int, gen: int, st: *int, sc: *int, nc: int, tpc: 
                 if pos < n: break
                 pc += 1
             else if op == __RE_WORDB or op == __RE_NWORDB:
-                wa = pos > 0 and __re_word(int(sp[pos - 1]))
-                wb = pos < n and __re_word(int(sp[pos]))
+                wa = pos > 0 and __re_word_before(sp, pos)
+                wb = pos < n and __re_word_at(sp, pos, n)
                 if (wa != wb) != (op == __RE_WORDB): break
                 pc += 1
             else:
@@ -832,9 +832,28 @@ __re_upper = (c: int) -> int:
     if c >= 'a' and c <= 'z': return c - 32
     c
 
-# (a byte of a word, for \b: every byte of a character past ASCII counts, as \w takes letters
-# of other scripts)
-__re_word = (c: int) -> bool: (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_' or c >= 128
+# (\w: letters of other scripts too, as Python's: accented Latin, Greek, Cyrillic, kana,
+# Chinese and Korean. __re_word tests the same ranges, for \b)
+__re_word_ranges = () -> int[]: ['a', 'z', 'A', 'Z', '0', '9', '_', '_', 0xC0, 0xD6, 0xD8, 0xF6, 0xF8, 0x2AF, 0x370, 0x3FF, 0x400, 0x52F, 0x3040, 0x30FF, 0x4E00, 0x9FFF, 0xAC00, 0xD7AF]
+__re_word = (c: int) -> bool:
+    if c < 128: return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+    if c < 0x370: return c >= 0xC0 and c <= 0x2AF and c != 0xD7 and c != 0xF7
+    if c <= 0x52F: return true
+    (c >= 0x3040 and c <= 0x30FF) or (c >= 0x4E00 and c <= 0x9FFF) or (c >= 0xAC00 and c <= 0xD7AF)
+# (whether the character that starts at byte i, or ends before it, is one of a word, for \b)
+__re_word_at = (sp: *u8, i: int, n: int) -> bool:
+    c = int(sp[i])
+    if c < 0xC0: return __re_word(c)
+    more = if c < 0xE0: 1 else if c < 0xF0: 2 else: 3
+    c = c & (0x3F >> more)
+    loop k in [1..more]:
+        if i + k >= n: return false
+        c = (c << 6) | (int(sp[i + k]) & 0x3F)
+    __re_word(c)
+__re_word_before = (sp: *u8, i: int) -> bool:
+    at = i - 1
+    loop at > 0 and int(sp[at]) & 0xC0 == 0x80: at -= 1
+    __re_word_at(sp, at, i)
 
 # the code point at byte i, and how many bytes it takes
 __re_cp = (s: str, i: int) -> (int, int):
@@ -1044,9 +1063,7 @@ __re_atom = (p: mut __ReParser) -> int:
 __re_class_escape = (e: int, k: mut __ReClass) -> bool:
     lower = __re_fold(e)
     if lower == 'd': k.ranges = ['0', '9']
-    # (\w: letters of other scripts too, as Python's: accented Latin, Greek, Cyrillic, kana,
-    # Chinese and Korean)
-    else if lower == 'w': k.ranges = ['a', 'z', 'A', 'Z', '0', '9', '_', '_', 0xC0, 0xD6, 0xD8, 0xF6, 0xF8, 0x2AF, 0x370, 0x3FF, 0x400, 0x52F, 0x3040, 0x30FF, 0x4E00, 0x9FFF, 0xAC00, 0xD7AF]
+    else if lower == 'w': k.ranges = __re_word_ranges()
     else if lower == 's': k.ranges = [' ', ' ', 9, 13]
     else: return false
     k.neg = e != lower
