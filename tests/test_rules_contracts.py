@@ -348,6 +348,29 @@ ACCEPTED['arm_of_parameter'] = """f = (n:int64 x:int64<(<? n)>|string):>int64 =>
 main = () => {printl(f(9 7))}
 """, '7\n'
 
+# 17. A value stored in a variable, element or field of an optional or union type whose contract names
+# a call's parameters or a record's fields was not checked at all, and reads held the rest of the
+# contract (`0 <=? v`): `u = -3  xs[u]` read out of bounds.
+UNBOUND = """R:type = [n:int64 un:int64<0 <=? un <? n>|%s]
+g = (n:int64):>int64<v => 0 <=? v and v <? n>|%s => {if n >? 1 {return 1}  %s}
+f = (xs:array<int64> r:R k:int64):>int64 => {
+    %s
+    if u is? int64 {if u <? xs.length {return xs[u]}}
+    0
+}
+main = () => {printl(f([4 5 6] R[5 1] %s))}
+"""
+for arm, other in ('none', 'none'), ('string', '"a"'):
+    for name, lines in {
+        'result': 'let u = g(3)\n    u = k', 'field': 'let u = r.un\n    u = k', 'joined': 'let u = if k <? 0 {k} else {r.un}',
+        'element': 'let us = [r.un]\n    us[0] = k\n    let u = us[0]', 'pushed': 'let us = [g(3)]\n    us.push(k)\n    let u = us[1]',
+        'tuple': 'let t = [g(3) 1]\n    t[0] = k\n    let u = t[0]', 'store': 'let q = r\n    if k <? q.n {q.un = k}\n    let u = q.un',
+    }.items():
+        REJECTED[f'unbound_{arm}_{name}'] = UNBOUND % (arm, arm, other, lines, '(-3)')
+        if name not in ('joined', 'store'):
+            ACCEPTED[f'unbound_{arm}_{name}'] = UNBOUND % (arm, arm, other, lines, '2'), '6\n'
+    ACCEPTED[f'unbound_{arm}_compared'] = UNBOUND % (arm, arm, other, 'let u = r.un\n    if u =? -1 or u =? k {return 7}', '2'), '5\n'
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     program = tmp_path / 'main.dewy'

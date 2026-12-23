@@ -12,7 +12,7 @@ from p"lexer_helpers.dewy" import (tok_text)
 from p"expr_error_context.dewy" import (str_set_unordered)
 from p"refine_metadata.dewy" import (representation_type str_set_of)
 from p"checker_call_queries.dewy" import (save_call_order)
-from p"refine.dewy" import (refine_active str_sets)
+from p"refine.dewy" import (refine_active refine_compared_node str_sets)
 from p"refine_strings.dewy" import (ref_str_set_index)
 from p"unit_ops.dewy" import (quantity_binary quantity_int_promotes)
 from p"time_grid_types.dewy" import (duration_as_time_expr is_stored_duration)
@@ -116,6 +116,14 @@ br_warn_char_add=(n:int64 a:int64 b:int64 ta:int64 tb:int64 a_char:bool b_char:b
     }
 }
 
+# Operand v made the optional or union type t of the value it is compared with. O(1) more than coerce.
+coerce_compared=(v:int64 t:int64):>int64=>{
+    let saved=refine_compared_node
+    refine_compared_node=v
+    let made=coerce(v t)
+    refine_compared_node=saved
+    made
+}
 br_str_set_prep=(n:int64 op:Tok is_cmp:bool @a:int64 @b:int64 @ta:int64 @tb:int64):>void=>$unsafe {
     if n <? 0 {br_noinline_hook()}
     if op =? 'eq' or op =? 'ne' {
@@ -928,25 +936,25 @@ binary_rest_slow=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 h
         let tka1=types.ptr[ta].kind
         let tkb1=types.ptr[tb].kind
         if tka1 =? 'opt' and tkb1 not=? 'opt' and tkb1 not=? 'none_lit' and (type_eq(prune(BinaryOperatorChecksWord(types.ptr[ta].elem)) tb) or (is_lit(b) and can_coerce(b tb ta))) {
-            let cb=coerce(b ta)
+            let cb=coerce_compared(b ta)
             nodes.ptr[n].b = int32<overflow='wrap'>(cb)
             b=BinaryOperatorChecksWord(nodes.ptr[n].b)
             tb=ta
         }
         else if tkb1 =? 'opt' and tka1 not=? 'opt' and tka1 not=? 'none_lit' and (type_eq(prune(BinaryOperatorChecksWord(types.ptr[tb].elem)) ta) or (is_lit(a) and can_coerce(a ta tb))) {
-            let ca=coerce(a tb)
+            let ca=coerce_compared(a tb)
             nodes.ptr[n].a = int32<overflow='wrap'>(ca)
             a=BinaryOperatorChecksWord(nodes.ptr[n].a)
             ta=tb
         }
         else if not type_eq(ta tb) and union_or_optional(ta) and not union_or_optional(tb) and eq_direct_into_union(ta b tb) {
-            let cb=coerce(b ta)
+            let cb=coerce_compared(b ta)
             nodes.ptr[n].b = int32<overflow='wrap'>(cb)
             b=BinaryOperatorChecksWord(nodes.ptr[n].b)
             tb=ta
         }
         else if not type_eq(ta tb) and union_or_optional(tb) and not union_or_optional(ta) and eq_direct_into_union(tb a ta) {
-            let ca=coerce(a tb)
+            let ca=coerce_compared(a tb)
             nodes.ptr[n].a = int32<overflow='wrap'>(ca)
             a=BinaryOperatorChecksWord(nodes.ptr[n].a)
             ta=tb

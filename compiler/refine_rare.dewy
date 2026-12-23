@@ -48,7 +48,7 @@ from p"node_store.dewy" import (Node node_aux2 node_op node_sval node_with_aux2 
 from p"refine_strings.dewy" import (ref_str_set_index ref_str_set_reset)
 from p"checker_state.dewy" import (cac_fast_ref_self cac_fast_total_dict cd_str_sets_any)
 from p"nd_contracts.dewy" import (nd_shape_predicates nd_mutable_signatures)
-from p"refine.dewy" import (RefArrayCall ref_inferred_arms ref_arm_checks ref_opt_arms ref_union_arms ref_addr_type ref_declaring ref_gen_site ref_holder_name ref_predicates ref_selector_message ref_self_active ref_self_elements ref_self_established ref_spans refine_bindings refine_owners refine_requests str_sets total_literals total_dict_seen ref_pair_hints ref_length_operands ref_nd_receivers ref_pair_after ref_self_direct ref_self_shrinks ref_holder_elems refine_arg_node refine_arg_target refine_active ref_narrowing ref_sib_sums str_set_types)
+from p"refine.dewy" import (RefArrayCall ref_inferred_arms ref_arm_checks ref_opt_arms ref_union_arms ref_addr_type ref_declaring ref_gen_site ref_holder_name ref_predicates ref_selector_message ref_self_active ref_self_elements ref_self_established ref_spans refine_bindings refine_owners refine_requests str_sets total_literals total_dict_seen ref_pair_hints ref_length_operands ref_nd_receivers ref_pair_after ref_self_direct ref_self_shrinks ref_holder_elems refine_arg_node refine_arg_target refine_compared_node refine_active ref_narrowing ref_sib_sums str_set_types)
 from p"refine_transfers.dewy" import (ref_assume ref_value)
 from p"refine_metadata.dewy" import (is_total_dict ref_arms_name_siblings ref_field_contracts nd_shaped_mut_args ref_dependent_ancestor ref_interval ref_place_alias refine_storage representation_type str_set_of ref_safe_path_ancestor ref_dependent_record ref_storage_contract ref_repr_match ref_field_refined ref_field_store_type ref_has_fields ref_has_formals mk_refined mk_refined_lit ref_intern)
 from p"refine_siblings.dewy" import (ref_held_element ref_sib_holder ref_pair_call_finish ref_sib_in_place ref_sib_self_grows ref_pair_record ref_pair_role ref_pair_rewrite ref_pair_hint ref_pair_op_name ref_pair_reads ref_pair_validation ref_sib_free ref_sib_permutable ref_sib_dict_field ref_sib_field ref_sib_nested ref_sib_contract ref_sib_extension ref_sib_place_field ref_sib_value ref_sib_run_value ref_sib_run_checked)
@@ -1852,6 +1852,21 @@ refine_coerce=(n:int64 target:int64):>int64=>$unsafe {
     refine_requests.push(FactRequest(n owner))
     refine_owners[owner]=true
     n
+}
+# n becomes the payload of an optional or union whose member is `member`, outside the call or
+# construction its contract's names belong to (`u = k` for `let u = g(3)`, g's result being
+# `int64<v => 0 <=? v and v <? n>|string`): refine_coerce leaves it unchecked, but reads of the arm
+# hold what the contract says without those names, `0 <=? v`, so that part is checked here. O(atoms).
+ref_unbound_payload=(n:int64 member:int64):>void=>$unsafe {
+    let t=prune(member)
+    if types.ptr[t].kind not=? 'refined' or types.ptr[t].bits <? 0 or not (ref_has_formals(t) or ref_has_fields(t)) or n =? refine_compared_node {return}
+    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement)) and node_aux2(nodes.ptr[n].op_ext) =? int32(t) {return}
+    let predicate=RefineRareWord(types.ptr[t].st)
+    let own=[loop atom in ref_predicates[predicate] if atom.a.kind not=? 2 and atom.a.kind not=? 5 and atom.b.kind not=? 2 and atom.b.kind not=? 5 atom]
+    if own.length =? 0 {return}
+    let closed=ref_intern(own)
+    if not ref_spans.has(closed) and ref_spans.has(predicate) {ref_spans[closed]=ref_spans[predicate]}
+    refine_coerce(n mk_refined(RefineRareWord(types.ptr[t].elem) closed));
 }
 # A call's union argument made its parameter's union through refined arms, `pin(w
 # previous at)` for `previous:Body|Ground` and `a:Body<(in? w)>|Ground`: the re-tagging
