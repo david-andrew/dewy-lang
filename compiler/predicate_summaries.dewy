@@ -113,7 +113,7 @@ fact_predicate_pure=(n:PredicateWord @budget:PredicateWord):>bool=>$unsafe {
             }
             return false
         }
-        <'return_'|'exprstmt'|'unary'|'not_'|'conv'|'unwrap'|'narrow'|'istype'|'field'> => {
+        <'exprstmt'|'unary'|'not_'|'conv'|'unwrap'|'narrow'|'istype'|'field'> => {
             return fact_predicate_pure(PredicateWord(nodes.ptr[n].a) @budget)
         }
         <'and_'|'or_'|'index'> => {
@@ -201,7 +201,10 @@ fact_predicate_inline_call=(n:PredicateWord scope:dict<int64 int64> @budget:Pred
     fact_predicate_inline(sub args @budget)
 }
 
-fact_predicate_tree=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWord):>PredicateWord=>$unsafe {
+# What expression n says of the parameters and locals in scope, else 0. A `return` gives the
+# function's answer, which is n's only where n is the function's own result (tail): in
+# `let ok = {if n <? 0 {return false}  n <? 3}  not ok` it is neither ok nor `not ok`.
+fact_predicate_tree=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWord tail:bool=false):>PredicateWord=>$unsafe {
     if n <=? 0 or budget <=? 0 {return 0}
     budget -= 1
     let k=nodes.ptr[n].kind
@@ -229,7 +232,7 @@ fact_predicate_tree=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWo
                     if not fact_predicate_pure(source @pb) {return 0}
                 }
             } else if ck =? 'if_' and nodes.ptr[c].c =? 0 {
-                let rb=fact_pred_const_bool_ret(PredicateWord(nodes.ptr[c].b))
+                let rb=if tail {fact_pred_const_bool_ret(PredicateWord(nodes.ptr[c].b))} else {-1}
                 if rb =? 0 {
                     budget -= 1
                     let g=fact_predicate_tree(PredicateWord(nodes.ptr[c].a) local_scope @budget)
@@ -257,19 +260,20 @@ fact_predicate_tree=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWo
             } else {return 0}
         }
         let last=kid(n nk - 1)
-        let tail=fact_predicate_tree(last local_scope @budget)
+        let own=fact_predicate_tree(last local_scope @budget tail)
         let g_root:PredicateWord=0
         loop gd in guards {g_root=fact_pred_and(g_root gd)}
-        if tail not=? 0 {
-            let tn=fact_predicate_nodes[tail]
+        if own not=? 0 {
+            let tn=fact_predicate_nodes[own]
             let is_true=tn.op =? 'eof' and tn.parameter <? 0 and tn.capture =? 0 and tn.a =? 0 and tn.literal =? 1
-            let res=if is_true and g_root not=? 0 {g_root} else {fact_pred_and(g_root tail)}
+            let res=if is_true and g_root not=? 0 {g_root} else {fact_pred_and(g_root own)}
             if unmodeled_guard {fact_predicate_nodes[res].true_only=true}
             return res
         }
         if g_root not=? 0 {
             let pb:PredicateWord=48
-            if fact_predicate_pure(last @pb) {
+            if nodes.ptr[last].kind =? 'return_' {last=PredicateWord(nodes.ptr[last].a)}
+            if last >? 0 and fact_predicate_pure(last @pb) {
                 fact_predicate_nodes[g_root].true_only=true
                 return g_root
             }
@@ -285,7 +289,8 @@ fact_predicate_tree=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWo
         if is_int(t) and t not=? T_U64 and (t not=? T_MATH_INT or ntype(n) =? T_MATH_INT) {return fact_predicate_tree(a scope @budget)}
         return 0
     }
-    if k =? 'return_' or k =? 'exprstmt' {return fact_predicate_tree(PredicateWord(nodes.ptr[n].a) scope @budget)}
+    if k =? 'return_' and not tail {return 0}
+    if k =? 'return_' or k =? 'exprstmt' {return fact_predicate_tree(PredicateWord(nodes.ptr[n].a) scope @budget tail)}
     if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
         let sym=PredicateWord(nodes.ptr[n].sym)
         if not scope.has(sym) {return 0}
@@ -420,7 +425,7 @@ fact_predicate_summary=(f:PredicateWord):>PredicateWord=>$unsafe {
         scope[inn]=fact_predicate_nodes.length - 1
     }
     let budget:PredicateWord=48
-    let root=fact_predicate_tree(PredicateWord(fns.ptr[f].body) scope @budget)
+    let root=fact_predicate_tree(PredicateWord(fns.ptr[f].body) scope @budget true)
     if root not=? 0 and fact_predicate_nodes[root].map_get {root=0}
     # Only a recognized predicate demands its exit footprint. Unrelated owners
     # do not disable summaries; cleanup that may change their inputs does.

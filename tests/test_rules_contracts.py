@@ -399,6 +399,25 @@ main = () => {
 }
 """, 'true\n'
 
+# 19. A `return` inside a block that is part of a bool function's answer was read as the block's own
+# value, so `not f(k)` gave what the early answer never said: xs[-1] was read.
+EARLY = """f = (n:int64):>bool => %s
+go = (k:int64) => {
+    let xs = [4 5 6]
+    if not f(k) {printl(xs[k])}
+}
+main = () => {
+    go(%s)
+}
+"""
+for name, body in {
+    'local': '{let ok = {if n <? 0 {return false}  n <? 3}  not ok}', 'negated': 'not {if n <? 0 {return false}  n <? 3}',
+    'pure': '{let ok = {if n * n >? 90 {return false}  0 <=? n <? 3}  not ok}',
+}.items():
+    REJECTED[f'early_{name}'] = EARLY % (body, '(-99)')
+for name, body in {'guards': '{if n <? 0 {return false}  n <? 3}', 'tail': '{if n <? 0 {return false}  {let m = 3  return n <? m}}'}.items():
+    ACCEPTED[f'early_{name}'] = EARLY.replace('if not f', 'if f') % (body, '1'), '5\n'
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     program = tmp_path / 'main.dewy'
