@@ -927,6 +927,30 @@ main = () => {
 }
 ''').replace('run = ', OWNER + 'run = ')
 
+# The name a loop gives an element reads the array it is in (compiler/copy_ops.dewy).
+PROGRAMS += (r'''
+### move-under-an-element = 1 / 5 / 6 / 1 / 5 / 6 / 0 0
+$runtime_checks
+use = (v:array<O>):>int64 => {let q = v; if q.length >? 0 {q[0] = mk(7)} 1}
+run = ():>void => {
+    let v = [mk(1) mk(2)]
+    loop x in v {use(v); printl("{x.id}"); break}
+    let d = [1 -> mk(4) 2 -> mk(8)]
+    loop [a b] in d {let u = d; printl("{a + b.id}"); break}
+    let w:array<O?> = [mk(6) none]
+    loop x in w {if x isnt? none {let u = w; printl("{x.id}"); break}}
+}
+### move-under-an-element-explicit ! implicit costly copy of array<string>
+$explicit_copies
+$runtime_checks
+set = (v:array<string>):>int64 => {let q = v; if q.length >? 0 {q[0] = "z{q.length}"} 1}
+main = () => {
+    let k:int64 = 1
+    let v = ["a{k}" "b{k}"]
+    loop x in v {let u = set(v) printl(x) break}
+}
+''').replace('run = ', OWNER + 'run = ')
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

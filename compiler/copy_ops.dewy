@@ -37,7 +37,7 @@ from p"types.dewy" import (fields prune ptr_size structs targ telem tkind tsize 
 from p"type_ops.dewy" import (dt is_managed layout type_has_fn)
 from p"util.dewy" import (err_notes name_of)
 from p"diagnostic_exit.dewy" import (fatal ice)
-from p"node_store.dewy" import (node_aux2 node_op)
+from p"node_store.dewy" import (node_aux2 node_d node_op)
 
 CopyWord:type=int64<overflow='wrap'>
 CopyU64:type=uint64<overflow='wrap'>
@@ -45,6 +45,8 @@ let copy_cost_arr:array<uint8>=[]
 let copy_track_gen:array<int32>=[]
 let copy_track_bit:array<int32>=[]
 let copy_track_cur:int32=0
+let copy_items:dict<int64 int64>=dict<int64 int64>()
+let copy_has_items:bool=false # (copy_items is not empty)
 let copy_track_on:bool=false
 let copy_has_owners:bool=false
 let copy_loop_after_b:array<CopyU64>=[]
@@ -730,6 +732,34 @@ copy_held_operand=(n:CopyWord):>CopyWord=>$unsafe {
     if k =? 'assign' and nodes.ptr[n].aux =? 0 {return copy_held_root(CopyWord(nodes.ptr[n].a))}
     0
 }
+# Note the names a loop gives the elements of a local: reading one reads that local.
+copy_loop_items=(n:CopyWord):>void=>$unsafe {
+    let aux=nodes.ptr[n].aux
+    if nodes.ptr[n].kind not=? 'for_' or aux =? 0 or aux =? 4 or aux =? 5 {return}
+    let root=copy_held_root(CopyWord(nodes.ptr[n].a))
+    if root =? 0 or not copy_local_tracked(CopyWord(nodes.ptr[root].sym)) {return}
+    loop l in [CopyWord(nodes.ptr[n].sym) CopyWord(nodes.ptr[n].c) CopyWord(node_d(nodes.ptr[n].op_ext))] {
+        if l <=? 0 or l >=? locals.length {continue}
+        let t=CopyWord(locals.ptr[l].type)
+        if is_managed(t) or vc(t) =? VC_AGG {
+            copy_items[l]=root
+            copy_has_items=true
+        }
+    }
+}
+# The local whose element l names, by its ident: l itself, or a name narrowed from l. 0 for none.
+copy_item_root=(l0:CopyWord):>CopyWord=>$unsafe {
+    let l=l0
+    loop _ in [0..64) {
+        let root=copy_items.get(l) ?? 0
+        if root >? 0 {return root}
+        if CopyWord(locals.ptr[l].flags) & LF_ALIAS =? 0 {return 0}
+        let n=copy_held_root(CopyWord(locals.ptr[l].alias))
+        if n =? 0 {return 0}
+        l=CopyWord(nodes.ptr[n].sym)
+    }
+    0
+}
 copy_live=(n:CopyWord @live:dict<int64 bool>):>void=>$unsafe {
     if n =? 0 {return}
     if copy_proof_budget =? 0 {return}
@@ -765,6 +795,7 @@ copy_live=(n:CopyWord @live:dict<int64 bool>):>void=>$unsafe {
     }
     if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
         let l=CopyWord(nodes.ptr[n].sym)
+        if copy_has_items {copy_mentions(copy_item_root(l) @live)}
         if not copy_local_tracked(l) {return}
         # (a narrowed name reads the local it narrows: its last use may move that part out)
         if copy_parts and copy_part_roots.has(l) {
@@ -811,6 +842,7 @@ copy_live=(n:CopyWord @live:dict<int64 bool>):>void=>$unsafe {
         copy_loop_locals(n @inner)
         if copy_hidden {loop h in copy_owner_hidden {copy_kill_local(h @inner)}}
         copy_loop_back.push(inner)
+        copy_loop_items(n)
         let mask0=CopyWord(iso_child_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
         if mask0 >? 0 {
             if mask0 & 16 not=? 0 {
@@ -1049,6 +1081,7 @@ copy_live_bits=(n:CopyWord @live:CopyU64):>void=>$unsafe {
     if k =? 'return_' or (k =? 'yield_' and (nd[0].aux =? 2 or nd[0].aux =? 3)) {live=CopyU64(0)}
     if k =? 'ident' and nd[0].aux =? int32(1) {
         let l=CopyWord(nd[0].sym)
+        if copy_has_items {copy_mentions_bits(copy_item_root(l) @live)}
         if l <? 0 or l >=? copy_track_gen.length or copy_track_gen.ptr[l] not=? copy_track_cur {return}
         let bit=CopyU64(1) << CopyU64(copy_track_bit.ptr[l])
         if (live & bit) =? CopyU64(0) and (copy_blocked.length =? 0 or not copy_blocked.has(l)) {
@@ -1089,6 +1122,7 @@ copy_live_bits=(n:CopyWord @live:CopyU64):>void=>$unsafe {
         let inner=live
         copy_loop_locals_bits(n @inner)
         copy_loop_back_b.push(inner)
+        copy_loop_items(n)
         let nd0=nodes.ptr + n
         let mask0=CopyWord(iso_child_p[int64((nd0 as ptr<uint8>)[0])])
         if mask0 >? 0 {
@@ -1228,6 +1262,8 @@ copies_prepare=(f:CopyWord):>void=>$unsafe {
     copy_parts=false
     if copy_hidden {copy_owner_hidden=[]}
     copy_hidden=false
+    if copy_has_items {copy_items.clear()}
+    copy_has_items=false
     let has_gens=false
     if tb_generators_seen {
         let larr=fns.ptr[f].locals
