@@ -60,6 +60,7 @@ refined_patterns=(arm:int64 domain:array<int64> st:int64 high:array<int64>=[]):>
 # (`covered`, or `union_lits` on a union); the first keeps the binding, typed as the set.
 str_set_patterns=(arm:int64 st:int64 covered:array<string> union_lits:array<string>):>void=>$unsafe {
     let out:array<int64>=[]
+    let dropped:int64=0
     loop p in kids(arm) {
         let pt=if nodes.ptr[p].kind =? 'ptype' {prune(resolve_type(MatchPatternSetsWord(nodes.ptr[p].a)))} else {0}
         let set=if pt not=? 0 {str_set_of(pt)} else {0}
@@ -110,7 +111,11 @@ str_set_patterns=(arm:int64 st:int64 covered:array<string> union_lits:array<stri
             out.push(p)
             continue
         }
-        if values.length =? 0 {fatal(nodes.ptr[p].pos "this arm is unreachable: earlier arms already match every value it does")}
+        if values.length =? 0 {
+            # (one of several patterns: the arm's others may still match)
+            dropped=p
+            continue
+        }
         loop k in 0.. and value in values {
             let q=mk('plit' nodes.ptr[p].pos)
             nodes[q].a = int32<overflow='wrap'>(bc_str(value nodes.ptr[p].pos))
@@ -121,5 +126,6 @@ str_set_patterns=(arm:int64 st:int64 covered:array<string> union_lits:array<stri
             out.push(q)
         }
     }
+    if out.length =? 0 and dropped not=? 0 {fatal(nodes.ptr[dropped].pos "this arm is unreachable: earlier arms already match every value it does")}
     set_list(arm out)
 }

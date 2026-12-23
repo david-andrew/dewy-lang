@@ -29,32 +29,33 @@ from p"node_store.dewy" import (node_op node_sval)
 ShapedWord:type=int64<overflow='wrap'>
 # A literal arm on a union's literal member (`<'fast'>`, `<1>` on
 # `1 | 2 | 'fast' | 'slow'`): the member is covered once each of its values is.
-union_literal_seen=(p:int64 e:int64 vi:int64 pt:int64 @done:array<string> @seen:array<bool>):>void=>$unsafe {
+union_literal_seen=(e:int64 vi:int64 pt:int64 @done:array<string> @seen:array<bool>):>bool=>$unsafe {
     let lit=kid_lit(e)
     let values:array<string>=[]
     let key=""
     let set=str_set_of(pt)
     if set not=? 0 {
-        if nodes.ptr[lit].kind not=? 'dotname' {return}
+        if nodes.ptr[lit].kind not=? 'dotname' {return false}
         key="{vi}'{str_sets[set][ShapedWord(nodes.ptr[lit].aux)]}"
         loop value in str_sets[set] {values.push("{vi}'{value}")}
     }
     else {
         let [known intervals]=int_intervals(pt)
-        if not known or nodes.ptr[lit].kind not=? 'int_lit' {return}
+        if not known or nodes.ptr[lit].kind not=? 'int_lit' {return false}
         key="{vi}#{nodes.ptr[lit].ival}"
         loop k in [0..intervals.length // 2) {
-            if not small_span(intervals[2 * k] intervals[2 * k + 1] 64) {return}
+            if not small_span(intervals[2 * k] intervals[2 * k + 1] 64) {return false}
             loop v in [intervals[2 * k]..intervals[2 * k + 1]] {values.push("{vi}#{v}")}
         }
     }
-    if done.contains(key) or seen[vi] {fatal(nodes.ptr[p].pos "this arm is unreachable: earlier arms already match every value it does")}
+    if done.contains(key) or seen[vi] {return true}
     done.push(key)
     let all=true
     loop value in values {
         if not done.contains(value) {all=false}
     }
     if all {seen[vi]=true}
+    false
 }
 # a union member as a missing arm names it: a literal member by its values not matched yet
 union_literal_missing=(vi:int64 pt:int64 done:array<string>):>string=>$unsafe {

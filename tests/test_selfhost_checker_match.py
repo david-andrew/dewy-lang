@@ -77,10 +77,11 @@ union_within = (a: int, b: int) -> bool:
 union_target = (n: int, t: int, u: int) -> int:
     events.push("target:{n}:{t}:{u}")
     xh_target
-union_literal_seen = (p: int, e: int, vi: int, pt: int, lits: mut str[], seen: mut bool[]):
-    events.push("literal-seen:{p}:{vi}:{pt}")
+union_literal_seen = (e: int, vi: int, pt: int, lits: mut str[], seen: mut bool[]) -> bool:
+    events.push("literal-seen:{e}:{vi}:{pt}")
     lits.push("{vi}")
     seen[vi] = true
+    false
 match_wrap_union = (n: int, t: int): events.push("wrap:{n}:{t}")
 union_part = (e: int, u: int, keep: int[], pos: int) -> int:
     events.push("union-part:{e}:{u}:{keep}")

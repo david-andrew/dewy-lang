@@ -110,6 +110,7 @@ ArmState:type=[
     members:array<int64>=[]
     values:array<int64>=[]
     wild:bool=false
+    dead:int64=0 # its patterns that earlier arms match whole
 ]
 xh_pattern=(@ms:MatchState @arm_state:ArmState arm:XHWord p:XHWord st:XHWord hidden:XHWord dewy:bool seen_before:array<bool> finite_before:XHWord domain_known:bool int_dom:bool str_domain:XHWord):>void=>$unsafe {
     let pk=nodes.ptr[p].kind
@@ -208,7 +209,12 @@ xh_pattern=(@ms:MatchState @arm_state:ArmState arm:XHWord p:XHWord st:XHWord hid
         coerce(e pt);
         nodes[p].op_ext=node_with_aux2(nodes[p].op_ext (int32<overflow='wrap'>(vi)))
         arm_state.members.push(int64(pt))
-        if types.ptr[pt].kind =? 'refined' or xh_set(pt) not=? 0 {union_literal_seen(p e vi pt @ms.union_lits @ms.seen)}
+        if types.ptr[pt].kind =? 'refined' or xh_set(pt) not=? 0 {
+            if union_literal_seen(e vi pt @ms.union_lits @ms.seen) {
+                if xh_count(arm) =? 1 {match_error(p 13 0 0 "")}
+                arm_state.dead=arm_state.dead + 1
+            }
+        }
         # A value pattern only covers part of a member. Both boolean literals together
         # cover bool, allowing an exhaustive match.
         if pt =? T_BOOL {
@@ -269,7 +275,10 @@ xh_pattern=(@ms:MatchState @arm_state:ArmState arm:XHWord p:XHWord st:XHWord hid
         if vi <? 0 {vi=xh_find_variant(si XHWord(nodes.ptr[p].name))}
         if vi <? 0 {match_error(p 5 st 0 "")}
         nodes[p].op_ext=node_with_aux2(nodes[p].op_ext (int32<overflow='wrap'>(vi)))
-        if dewy and structs.ptr[si].union_ and ms.seen[vi] {match_error(p 6 xh_struct_targ(si vi) 0 "")}
+        if dewy and structs.ptr[si].union_ and ms.seen[vi] {
+            if xh_count(arm) =? 1 {match_error(p 6 xh_struct_targ(si vi) 0 "")}
+            arm_state.dead=arm_state.dead + 1
+        }
         ms.seen[vi]=true
         let v=XHWord(structs.ptr[si].variants) + vi
         if structs.ptr[si].union_ {arm_state.members.push(int64(fields[XHWord(variants.ptr[v].fields)].type))}
@@ -434,6 +443,8 @@ xh_match_body=(m:XHWord expected0:XHWord):>XHWord=>$unsafe {
         loop k in [0..xh_count(arm)) {
             xh_pattern(@ms @arm_state arm xh_kid(arm k) st hidden dewy seen_before finite_before domain_known int_dom str_domain)
         }
+        # (an arm of several patterns, `<int64|'n'|'s'>`, is reached while one of them can match)
+        if arm_state.dead >? 0 and arm_state.dead >=? xh_count(arm) {match_error(arm 13 0 0 "")}
         if dewy and domain_known and arm_state.values.length >? 0 and not arm_state.wild {
             if interval_missing(interval_meet_all(arm_state.values domain) ms.covered).length =? 0 {match_error(arm 13 0 0 "")}
             loop v in arm_state.values {ms.covered.push(v)}
