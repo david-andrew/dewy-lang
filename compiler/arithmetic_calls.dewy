@@ -33,6 +33,7 @@ from p"witness_nodes.dewy" import (wit_text)
 from p"checker_constant_queries.dewy" import (ceval constant_binding)
 from p"check.dewy" import (syms)
 from p"checks_thin.dewy" import (readonly_global)
+from p"checker_numeric.dewy" import (exact_beside_policy)
 from p"coercion_queries.dewy" import (join_types negative_beside_policy num_join)
 from p"unit_rare.dewy" import (calendar_period_why)
 from p"rational_types.dewy" import (bundled_rational_type)
@@ -308,7 +309,15 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
         }
         return result
     }
+    let exact_policy:int64=0
     if is_numeric(ntype(a)) and is_numeric(ntype(b)) {
+        if not power and dewy_at(nodes.ptr[n].pos) {
+            exact_policy=exact_beside_policy(a b (if modulo {62} else {61}))
+            if exact_policy not=? 0 {
+                coerce(a T_MATH_INT);
+                coerce(b T_MATH_INT);
+            }
+        }
         if power {
             if nodes.ptr[a].kind =? 'float_lit' and is_lit(a) and is_float(ntype(b)) and not is_lit(b) {
                 coerce(a ntype(b));
@@ -388,6 +397,10 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
     # Custom operators and the proven positive power-of-two path are separate.
     if dir_panics_demanded() and not power and helper =? name and is_int(ntype(a)) and is_int(ntype(b)) {
         fact_divisors[n] = if modulo {2} else {1}
+    }
+    if exact_policy not=? 0 {
+        coerce(n exact_policy);
+        return exact_policy
     }
     result
 }
