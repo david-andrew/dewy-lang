@@ -261,3 +261,69 @@ def test_mutable_loop_over_what_the_body_may_resize(compiler, tmp_path, body, ma
 def test_mutable_loop_nothing_resizes(compiler, tmp_path, body, main, expected):
     source = MUTABLE_LOOP.replace('BODY', body).replace('MAIN', main)
     assert outputs(compiler, tmp_path, 'quiet', source) == [expected.split()] * 3
+
+
+# A row that excludes an effect holds however the function comes to run the code that has it.
+ROW = '''$runtime_checks
+H:type = [g:(():>void)]
+let gs:array<int64> = [1 2 3]
+let n:int64 = 0
+bad = ():>void => { BAD }
+T = type of [id:int64
+  $__drop__ = ():>void => { n = 1 }
+]
+S:type = [id:int64]
+__as__ = (value:S):>string => { BAD
+ return "x" }
+gen = ():>generator<int64> => lazy {
+  loop i in [0..2) { BAD
+  i }
+}
+ap = (g:(():>void)):>void => { g() }
+rec = (h:H):>void => { h.g() }
+swapped = (g:(():>void)):>void => { g = @hold.g
+ g() }
+pick = ():>(():>void) => @hold.g
+let hold:H = [@bad]
+let cell:(():>void) = @bad
+let many:array<(():>void)> = [@bad]
+run = (h:H g:(():>void)):>void & no EFFECT => {
+  WAY
+  return
+}
+main = () => { run(hold @bad); printl(n) }
+'''
+ROW_EFFECTS = {'panics': '$runtime_assert(n =? 0)', 'mutates<n>': 'n += 1', 'allocates': 'gs = [loop i in [0..9) i]', 'blocks': 'print("x")'}
+
+
+@pytest.mark.parametrize('way', [
+    'BAD', 'bad()', 'let f = @bad; f()', 'let f = () => bad(); f()', 'let f = ():>void => { BAD }; f()', 'ap(@bad)',
+    'defer bad()', 'defer { BAD }', 'loop v in gen() {}', 'let s = "{S[1]}"', 'hold.g()', 'cell()', 'h.g()', 'g()',
+    'if many.length >? 0 { many[0]() }', 'ap(@hold.g)', 'ap(@g)', 'rec(h)', 'let f = pick(); f()', 'swapped(() => {})',
+    'let f = () => g(); f()',
+])
+def test_row_excludes_an_effect_run_any_way(compiler, tmp_path, way):
+    for effect, body in ROW_EFFECTS.items():
+        built = build(compiler, tmp_path, 'row', ROW.replace('EFFECT', effect).replace('WAY', way).replace('BAD', body))
+        assert built.returncode != 0 and "effect contract violation in 'run'" in built.stderr, (effect, built.stderr)
+
+
+@pytest.mark.parametrize('run,call', [
+    ('(i:int64):>int64 & no panics => twice(x => x // 2 i)', 'run(8)'),
+    ('(i:int64):>int64 & no panics => kept(x => x // 4 i)', 'run(8)'),
+    ('(i:int64):>int64 & no panics => { let t:int64 = 0; loop v in up(i) { t = v }; return t // 4 }', 'run(8)'),
+    ('(g:(int64:>int64 & no panics)):>int64 & no panics => g(8)', 'run(x => x // 4)'),
+    ('(i:int64):>int64 & no panics => { let ys = [4 2 i].sorted(key=x => 0 - (x // 2)).map(x => x // 2).filter(x => x >? 0); return if ys.length >? 2 {i // 4} else {0} }', 'run(8)'),
+])
+def test_row_without_panics_beside_values_that_may(compiler, tmp_path, run, call):
+    source = f'''$runtime_checks
+let xs:array<int64> = [5]
+bad = (i:int64):>int64 => xs[i]
+gen = (i:int64):>generator<int64> => lazy {{ xs[i] }}
+up = (i:int64):>generator<int64> => lazy {{ i }}
+twice = (g:(int64:>int64) x:int64):>int64 => g(g(x))
+kept = (g:(int64:>int64) x:int64):>int64 => {{ let k = () => g(x); k() }}
+run = {run}
+main = () => {{ let k = @bad; printl(k(0)); loop v in gen(0) {{ printl(v) }}; printl({call}) }}
+'''
+    assert outputs(compiler, tmp_path, 'beside', source) == [['5', '5', '2']] * 3

@@ -1038,7 +1038,9 @@ branch counts as needed on every call, and a function that may also panic anothe
 way (an explicit `panic`, or a call that may) still needs the opt-in.
 `$assume_local_asserts=false` in a module, function or block
 makes its checks and explicit panics panic for every caller.
-`& no panics` forbids it outright, whatever the scope, local asserts included. A library function's
+`& no panics` forbids it outright, whatever the scope, local asserts included. When the
+program uses a function that may panic as a value, a function value of that kind that such a
+function runs needs `& no panics` in its own type (`g:(():>void & no panics)`). A library function's
 precondition is the caller's obligation where the library states it: `xs.first`
 and `xs.last`, along with `xs.min_by(key)` and `xs.max_by(key)`, take an array
 with `length >? 0`, as do `min(xs)`, `max(xs)` and `mean(xs)` of an array (of an N-D array `m`,

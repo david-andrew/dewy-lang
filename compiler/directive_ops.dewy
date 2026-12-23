@@ -5,7 +5,8 @@ from p"@lib/core/os.jo" import (env)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (find is_digit split starts_with)
 from p"ast.dewy" import (NF_GENERIC NF_INBOUNDS NF_MUT add_flag has_flag kid kids nkids nodes)
-from p"check.dewy" import (FK_LAMBDA decl_infos fns lib_dir locals modules)
+from p"check.dewy" import (FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED decl_infos fns lib_dir locals modules)
+from p"checker_state.dewy" import (local_outer)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"decl_rows.dewy" import (decl_row)
 from p"program_settings.dewy" import (dir_program_prepare dir_program_setting)
@@ -13,9 +14,10 @@ from p"directives.dewy" import (dir_code_origins dir_code_contexts dir_code_cont
 from p"directive_code.dewy" import (dir_code_init dir_code_note dir_code_reset)
 from p"directive_queries.dewy" import (dir_builtin dir_policy dir_proven_keys dir_proven_remove dir_proven_reset dir_proven_state dir_static_body)
 from p"directive_rules.dewy" import (dir_panics_demanded)
-from p"effect_contracts.dewy" import (callable_contract effect_subst)
+from p"effect_contracts.dewy" import (callable_base callable_contract effect_subst)
 from p"effect_control.dewy" import (effect_name)
 from p"effect_panics.dewy" import (effect_panics panic_edge_answer panic_reaches)
+from p"effect_sites.dewy" import (effect_write_sites)
 from p"effect_types.dewy" import (EffectAtom)
 from p"effects.dewy" import (effect_panic_nodes effect_panic_texts effect_contracts effect_obligations effect_panics_settled panic_edge_at panic_edge_end panic_edges panic_via panic_witness)
 from p"expr.dewy" import (setting_value_targets setting_value_wrapped)
@@ -27,7 +29,7 @@ from p"driver_flags.dewy" import (DEWY_CORE_VERSION)
 from p"witness_nodes.dewy" import (wit_text)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"type_ops.dewy" import (dt)
-from p"types.dewy" import (prune)
+from p"types.dewy" import (prune tkind types)
 from p"panic_inventory.dewy" import (effect_is_internal effect_panic_reason effect_panics_resolve effect_shown_name panic_cleared panic_lib_via_program panic_synthesized)
 from p"facts_panic_discharge.dewy" import (fact_discharge_call fact_discharge_missing)
 from p"expr.dewy" import (IN)
@@ -39,7 +41,11 @@ from p"diagnostic_exit.dewy" import (fatal)
 from p"witness.dewy" import (wit_measure)
 
 DirWord:type=int64<overflow='wrap'>
+let dir_panicky_known=false # dir_panicky holds the nodes that use a function that may panic as a value
+let dir_panicky:array<int64>=[]
 directives_reset=():>void=>{
+    dir_panicky_known=false
+    dir_panicky=[]
     setting_value_targets=dict<int64 int64>()
     setting_value_wrapped=dict<int64 bool>()
     dir_program_any=false
@@ -544,7 +550,11 @@ dir_panics_finalize=():>void=>$unsafe {
         if decl_row(d) =? 0 or fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 {continue}
         let contract=if fns.ptr[f].kind =? FK_LAMBDA and not has_flag(d NF_GENERIC) {callable_contract(DirWord(fns.ptr[f].fntype))} else {effect_subst(DirWord(decl_infos[decl_info(d)].sig.contract) fns.ptr[f].targs)}
         if contract =? 0 or not effect_contracts[contract].exclusions.contains(EffectAtom('panic')) {continue}
-        if not effect_panics(f) or wit_measure {continue}
+        if wit_measure {continue}
+        if not effect_panics(f) {
+            dir_panic_values(f d)
+            continue
+        }
         let n=panic_witness[f]
         let at=if n not=? 0 and not pos_in_lib(nodes.ptr[n].pos) {nodes.ptr[n].pos} else {nodes.ptr[d].pos}
         fatal(at "effect contract violation in '{effect_shown_name(f)}': it may panic, and its row excludes panics; {effect_panic_reason(f)}{dir_row_origin(d)}")
@@ -555,6 +565,129 @@ dir_panics_finalize=():>void=>$unsafe {
         if bound =? 0 or not effect_contracts[bound].exclusions.contains(EffectAtom('panic')) {continue}
         dir_panic_source(obligation.source 0)
     }
+}
+# A function value or generator that f, whose row excludes panics, or something f calls runs
+# without naming it: an error when a function that may panic is used as such a value somewhere
+# in the program. A callee's own parameter is judged where the callee is given it; f's own, and a
+# value read from a variable, field or element, at the call. O(reached bodies).
+dir_panic_values=(f:DirWord d:DirWord):>void=>$unsafe {
+    let seen:dict<int64 bool>=dict<int64 bool>()
+    let todo:array<int64>=[f]
+    loop todo.length >? 0 {
+        let g=todo.pop()
+        if seen.has(g) {continue}
+        seen[g]=true
+        effect_panics(g);
+        let e:DirWord=panic_edge_at[g]
+        loop e <? DirWord(panic_edge_end[g]) {
+            todo.push(panic_edges[e])
+            e += 2
+        }
+        if fns.ptr[g].state not=? 2 or fns.ptr[g].body =? 0 {continue}
+        let nodes_left:array<int64>=[int64(fns.ptr[g].body)]
+        loop nodes_left.length >? 0 {
+            let n=nodes_left.pop()
+            if n <=? 0 {continue}
+            let k=nodes.ptr[n].kind
+            let values:array<int64>=[]
+            if k =? 'call' and nodes.ptr[n].aux =? 1 or k =? 'for_' and nodes.ptr[n].aux =? 5 {values.push(int64(nodes.ptr[n].a))}
+            if k =? 'call' and nodes.ptr[n].aux not=? 3 {
+                loop arg in kids(n) {values.push(arg)}
+            }
+            loop v in values {
+                let bad=dir_panicky_value(v f)
+                if bad =? 0 {continue}
+                let at=if g =? f or not pos_in_lib(nodes.ptr[n].pos) {nodes.ptr[n].pos} else {nodes.ptr[d].pos}
+                let what=if tkind(ntype(v)) =? 'generator' {"a generator"} else {"a function value"}
+                let shown=effect_shown_name(bad)
+                let which=if shown =? "" {"one that may panic is made in this program"} else {"'{shown}', which may panic, is used as one"}
+                fatal(at "effect contract violation in '{effect_shown_name(f)}': it may panic, and its row excludes panics; {what} runs here, and {which} ({effect_panic_reason(bad)}): declare `& no panics` in the value's type where it comes from{dir_row_origin(d)}")
+            }
+            let mask=isolation_children(k)
+            if mask not=? 0 {
+                if k not=? 'lambda' and k not=? 'lazy_' {
+                    nodes_left.push(int64(nodes.ptr[n].a))
+                    if mask <? 0 or mask & 2 not=? 0 {nodes_left.push(int64(nodes.ptr[n].b))}
+                    if mask <? 0 or mask & 4 not=? 0 {nodes_left.push(int64(nodes.ptr[n].c))}
+                    loop c in kids(n) {nodes_left.push(c)}
+                }
+            }
+        }
+    }
+}
+# The value of a block that only declares names before it, or 0. O(statements).
+dir_only_value=(b:int64):>int64=>$unsafe {
+    let m=nkids(b)
+    loop i in [0..m - 1) {
+        if nodes.ptr[kid(b i)].kind not=? 'vardecl' {return 0}
+    }
+    if m =? 0 {0} else {kid(b m - 1)}
+}
+# A function that may panic and that the value v, given or run in a body, may be: 0 when v names
+# its function (an edge of the body), is a parameter of a function f calls (judged there), has a row
+# without panics, or no such function is used as a value of its kind. O(1), the first call O(nodes).
+dir_panicky_value=(v0:int64 f:DirWord):>int64=>$unsafe {
+    let v=v0
+    let t=prune(ntype(v))
+    loop v >? 0 {
+        let c=callable_contract(t)
+        if c not=? 0 and effect_contracts[c].exclusions.contains(EffectAtom('panic')) {return 0}
+        let k=nodes.ptr[v].kind
+        if k =? 'conv' or k =? 'narrow' or k =? 'unwrap' {
+            v=int64(nodes.ptr[v].a)
+            t=prune(ntype(v))
+            continue
+        }
+        if k =? 'fnref' or k =? 'lambda' or k =? 'lazy_' or k =? 'partial' and nodes.ptr[v].aux =? 0 {return 0}
+        if k =? 'call' and nodes.ptr[v].aux =? 0 and nodes.ptr[v].sym >? 0 {
+            # (a function that makes its generator or closure: an edge to it)
+            let made=int64(fns.ptr[DirWord(nodes.ptr[v].sym)].body)
+            loop made >? 0 {
+                let mk=nodes.ptr[made].kind
+                if mk =? 'lazy_' or mk =? 'lambda' or mk =? 'fnref' {return 0}
+                made=if mk =? 'return_' or mk =? 'exprstmt' or mk =? 'conv' {int64(nodes.ptr[made].a)} else if mk =? 'block' {dir_only_value(made)} else {0}
+            }
+        }
+        if k =? 'ident' and nodes.ptr[v].aux =? 1 {
+            let l=int64(nodes.ptr[v].sym)
+            loop DirWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(l) >? 0 {l=local_outer(l)}
+            let flags=DirWord(locals.ptr[l].flags)
+            if flags & LF_ALIAS not=? 0 and locals.ptr[l].alias >? 0 {
+                v=int64(locals.ptr[l].alias)
+                t=prune(ntype(v))
+                continue
+            }
+            if flags & (LF_ASSIGNED | LF_SHARED | LF_ADDR | LF_EXPOSED | LF_MUTPARAM) =? 0 {
+                if flags & LF_PARAM not=? 0 and DirWord(locals.ptr[l].owner) not=? f {return 0}
+                # (written once, by its declaration: its value)
+                let value:int64=0
+                loop q in effect_write_sites(l) {
+                    if nodes.ptr[q].kind =? 'vardecl' and int64(nodes.ptr[q].sym) =? l {value=int64(nodes.ptr[q].b)}
+                }
+                if value >? 0 {
+                    v=value
+                    t=prune(ntype(v))
+                    continue
+                }
+            }
+        }
+        break
+    }
+    t=callable_base(t)
+    let k=types.ptr[t].kind
+    if k not=? 'fn_' and k not=? 'generator' {return 0}
+    if not dir_panicky_known {
+        dir_panicky_known=true
+        loop n in [1..nodes.length) {
+            let nk=nodes.ptr[n].kind
+            if (nk =? 'fnref' or nk =? 'lambda' or nk =? 'lazy_' or nk =? 'partial' and nodes.ptr[n].aux =? 0) and nodes.ptr[n].sym >? 0 and nodes.ptr[n].type >? 0 and effect_panics(DirWord(nodes.ptr[n].sym)) {dir_panicky.push(n)}
+        }
+    }
+    loop n in dir_panicky {
+        let u=callable_base(prune(ntype(n)))
+        if types.ptr[u].kind =? k and (k =? 'generator' or types.ptr[u].nargs =? types.ptr[t].nargs) {return int64(nodes.ptr[n].sym)}
+    }
+    0
 }
 dir_panic_source=(n:DirWord depth:DirWord):>void=>$unsafe {
     if n =? 0 {return}
