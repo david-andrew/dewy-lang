@@ -1,5 +1,6 @@
 $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
+from p"integer_conversions.dewy" import (lit_fits)
 from p"coercion_queries.dewy" import (join_types negative_beside_policy num_join)
 
 from p"node_store.dewy" import (NK Node node_fval node_op node_when_known node_with_fval)
@@ -199,10 +200,32 @@ exact_beside_policy=(a:int64 b:int64 op:int64):>int64=>$unsafe {
     if num_join(ta tb) not=? policy or not xw_exact_potential(if pa =? 0 {a} else {b}) {return 0}
     policy
 }
+# A constant that is no literal (`2^40`) and a literal beside it are the constant they make, for
+# +, - and *, where a word holds them (`2^40 - 1`). Whether they did.
+xw_fold_constants=(n:XWWord op:int32 a:XWWord b:XWWord):>bool=>$unsafe {
+    let operation:XWWord=if op =? 58 {0} else if op =? 59 {1} else if op =? 60 {2} else {-1}
+    let x=XWWord(nodes.ptr[a].ival)
+    let y=XWWord(nodes.ptr[b].ival)
+    if operation <? 0 or xw_flag(a 2097152) or xw_flag(b 2097152) or xw_overflow(operation x y) {return false}
+    let v:XWWord=if op =? 58 {x + y} else if op =? 59 {x - y} else {x * y}
+    nodes[n]=Node[kind='int_lit' pos=nodes.ptr[n].pos ival=int64(v) flags=128 type=int32<overflow='wrap'>(T_MATH_INT)]
+    true
+}
+# Compared with a word, such a constant is that word's where it fits, as a literal is.
+xw_compared_constant=(e:XWWord te:XWWord other:XWWord):>XWWord=>$unsafe {
+    if te not=? T_MATH_INT or other =? T_MATH_INT or nodes.ptr[e].kind not=? 'int_lit' or types.ptr[other].kind not=? 'int_' or xw_flag(e 2097152 | 256) or not lit_fits(e other) {return te}
+    nodes[e].type=int32<overflow='wrap'>(other)
+    other
+}
 xw_numeric_slow=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool):>XWWord=>$unsafe {
     let pos=nodes.ptr[n].pos
     let pf=pos >> 40
     let dewy_file=files.ptr[pf].is_dewy
+    if is_cmp and dewy_file and ta not=? tb {
+        let ua=xw_compared_constant(a ta tb)
+        let ub=xw_compared_constant(b tb ta)
+        if ua not=? ta or ub not=? tb {return xw_numeric(n op a b ua ub true)}
+    }
     let tp=types.ptr
     let tak=tp[ta].kind
     let tbk=tp[tb].kind
@@ -340,6 +363,7 @@ xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool)
                     let pos=np[n].pos
                     let pf=pos >> 40
                     let dewy_file=files.ptr[pf].is_dewy
+                    if ta =? T_MATH_INT and ak =? 'int_lit' and nd_b[0].kind =? 'int_lit' and dewy_file and xw_fold_constants(n op a b) {return ta}
                     if op not=? 61 or not dewy_file {
                         let j:XWWord=if fast_clear {
                             lit_nd[0].flags=int32<overflow='wrap'>(lit_fl & ~256)

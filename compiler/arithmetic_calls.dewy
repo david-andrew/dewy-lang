@@ -28,7 +28,7 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_expr.dewy" import (call_by_name check_expr lookup xe_policy_hint)
 from p"expr.dewy" import (CV last_checked rational_constants rational_shown)
 from p"coerce_expression.dewy" import (coerce)
-from p"integer_conversions.dewy" import (integer_constant wrap_conv)
+from p"integer_conversions.dewy" import (int_fits integer_constant wrap_conv)
 from p"witness_nodes.dewy" import (wit_text)
 from p"checker_constant_queries.dewy" import (ceval constant_binding)
 from p"check.dewy" import (syms)
@@ -350,6 +350,16 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
         coerce(a T_MATH_INT);
         coerce(b T_MATH_INT);
     }
+    # (`2^40` is that number, as `1 << 40` is: a guard against it bounds what it guards)
+    if power and policy =? 0 and is_int(ntype(a)) and is_int(ntype(b)) and dewy_at(nodes.ptr[n].pos) {
+        let t=prune(ntype(a))
+        let [folds value]=constant_power(a b)
+        if folds {
+            if t =? T_INT or t not=? T_MATH_INT and not int_fits(value t) {t=T_MATH_INT}
+            nodes[n] = Node(kind = 'int_lit' pos = nodes.ptr[n].pos ival = value type = int32<overflow='wrap'>(t) flags = int32<overflow='wrap'>(NF_CHECKED))
+            return t
+        }
+    }
     if power and exact_type(ntype(a) nodes.ptr[n].pos) and is_int(ntype(b)) {
         let t=prune(ntype(a))
         if is_lit(b) and ntype(b) =? T_MATH_INT {
@@ -405,6 +415,25 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
     result
 }
 
+# The power of two integer constants, where a signed word holds it. O(1): at most 63 steps.
+constant_power=(base:int64 exponent:int64):>[bool int64]=>$unsafe {
+    let [known_base b]=integer_constant(base)
+    let [known_exponent e]=integer_constant(exponent)
+    if not known_base or not known_exponent or e <? 0 {return [false 0]}
+    # (a word past the i64 range is not the signed one holding it)
+    if b <? 0 {
+        let t=prune(ntype(base))
+        if t not=? T_MATH_INT and not types.ptr[t].sign {return [false 0]}
+    }
+    if b >=? -1 and b <=? 1 {return [true (if e =? 0 {1} else if b =? -1 and e % 2 =? 0 {1} else {b})]}
+    if e >? 63 or b =? int64.min and e >? 1 {return [false 0]}
+    let value=1
+    loop _ in [0..e) {
+        if value >? int64.max // (if b <? 0 {-b} else {b}) or value <? -(int64.max // (if b <? 0 {-b} else {b})) {return [false 0]}
+        value=value * b
+    }
+    [true value]
+}
 # Whether the power of a word `base` is computed as an `int` rather than in a fixed number of
 # words: an int64's to an unknown exponent, or one whose multiplications, written out one by one,
 # would take the compiler's memory (`a ^ a` of uint16 is a million bits long). An exponent of
