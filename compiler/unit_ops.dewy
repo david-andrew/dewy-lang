@@ -881,7 +881,8 @@ quantity_binary=(n:UnitWord a:UnitWord b:UnitWord expected:UnitWord):>int64=>$un
     if op =? 'plus' {
         # A point and a difference; a temperature written as an operand next to a point is
         # one (start + 20°C). Two points do not add.
-        if da and db {return quantity_become(n quantity_operation('plus' quantity_point_reading(a) quantity_point_reading(b) pos) quantity_tag(ta))}
+        # (`rise + 5K`: written kelvins added to a difference are one too)
+        if da and (db or b_lit and not pb) {return quantity_become(n quantity_operation('plus' quantity_point_reading(a) quantity_point_reading(b) pos) quantity_tag(ta))}
         if pa and pb and not a_lit and not b_lit {quantity_points_added(pos a b ta)}
         let a_point=not da and (db or not pb or not a_lit or b_lit)
         if a_point {return quantity_become(n quantity_operation('plus' quantity_point_reading(a) quantity_delta_reading(b) pos) quantity_tag(ta))}
@@ -890,7 +891,8 @@ quantity_binary=(n:UnitWord a:UnitWord b:UnitWord expected:UnitWord):>int64=>$un
     if op =? 'minus' {
         if da and pb {quantity_difference_point(pos b tb "take a point from a difference")}
         if db or da {return quantity_become(n quantity_operation('minus' quantity_point_reading(a) quantity_delta_reading(b) pos) quantity_tag(ta))}
-        if b_lit and not a_lit {return quantity_become(n quantity_operation('minus' quantity_point_reading(a) quantity_delta_reading(b) pos) quantity_tag(ta))}
+        # (`98°C - 36K`: written kelvins are taken from a point, not one themselves)
+        if b_lit and (not a_lit or pa and not pb) {return quantity_become(n quantity_operation('minus' quantity_point_reading(a) quantity_delta_reading(b) pos) quantity_tag(ta))}
         # point - point = difference, shown in the first point's unit
         let q=quantity_tags[quantity_tag(ta)]
         let unit=if q.display not=? 0 {q.display} else {q.origin}
