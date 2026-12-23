@@ -1523,7 +1523,8 @@ __first_list_element_above = (xss: int[][], bound: int) -> int:
 
 # ---------------- packed bit arrays (D59) ----------------
 # Header: [rc: int, len: int (logical bit count), cap: int (word capacity)], followed by cap words.
-# Invariant: all bits at indices >= len in the trailing word (and any unused words) are zero.
+# Invariant: all bits at indices >= len in the trailing word are zero. The words after it hold
+# anything (as an array's elements past its length do): __bit_grow zeroes the ones it takes in.
 # pk encoding: low 3 bits 1=u8, 2=u16, 3=u32, 4=u64; bit 3 (8) = msb_first.
 
 __bit_word_get = (data: *u8, wi: int, wbytes: int) -> u64:
@@ -1629,7 +1630,6 @@ __bit_clone = (p: *u8, pk: int) -> *u8:
     (q as *int)[1] = n
     (q as *int)[2] = cap
     if nw > 0: mem_copy(q + 24, p + 24, nw * wbytes)
-    if cap > nw: mem_set(q + 24 + nw * wbytes, 0, (cap - nw) * wbytes)
     __rc_dec(p)
     q
 
@@ -1637,45 +1637,40 @@ __bit_make_unique = (slot: **u8, pk: int):
     p = slot[0]
     if p != null and not __rc_is_unique(p as *int): slot[0] = __bit_clone(p, pk)
 
+# Room for need_bits bits, the words from the last one in use up to there zeroed.
 __bit_grow = (slot: **u8, pk: int, need_bits: int):
     if need_bits <= 0: return
     wshift = 2 + (pk & 7)
     wbytes = 1 << ((pk & 7) - 1)
     need_w = ((need_bits - 1) >> wshift) + 1
     p = slot[0]
-    if p != null:
+    old_w = 0
+    if p == null:
+        p = __arr_new_raw(if need_w < 4: 4 else: need_w, wbytes)
+        slot[0] = p
+    else:
         h = p as *int
-        if __rc_is_unique(h):
-            if h[2] >= need_w: return
-            old_w = if h[1] <= 0: 0 else: ((h[1] - 1) >> wshift) + 1
-            cap = h[2] * 2
-            if cap < need_w: cap = need_w
-            q = __grow_alloc(p, 24 + old_w * wbytes, __arr_bytes(cap, wbytes))
-            avail = __alloc_size(q) - 24
+        n = h[1]
+        if n > 0: old_w = ((n - 1) >> wshift) + 1
+        cap = h[2] * 2
+        if cap < need_w: cap = need_w
+        if not __rc_is_unique(h):
+            q = __arr_new_raw(cap, wbytes)
+            (q as *int)[1] = n
+            if old_w > 0: mem_copy(q + 24, p + 24, old_w * wbytes)
+            __rc_dec(p)
+            p = q
+            slot[0] = p
+        else if h[2] < need_w:
+            p = __grow_alloc(p, 24 + old_w * wbytes, __arr_bytes(cap, wbytes))
+            avail = __alloc_size(p) - 24
             if wbytes == 8: cap = avail >> 3
             else if wbytes == 4: cap = avail >> 2
             else if wbytes == 2: cap = avail >> 1
             else: cap = avail
-            (q as *int)[2] = cap
-            if cap > old_w: mem_set(q + 24 + old_w * wbytes, 0, (cap - old_w) * wbytes)
-            slot[0] = q
-            return
-        old_n = h[1]
-        old_w = if old_n <= 0: 0 else: ((old_n - 1) >> wshift) + 1
-        cap = h[2] * 2
-        if cap < need_w: cap = need_w
-        q = __arr_new_raw(cap, wbytes)
-        (q as *int)[1] = old_n
-        if old_w > 0: mem_copy(q + 24, p + 24, old_w * wbytes)
-        if cap > old_w: mem_set(q + 24 + old_w * wbytes, 0, (cap - old_w) * wbytes)
-        __rc_dec(p)
-        slot[0] = q
-        return
-    cap = 4
-    if cap < need_w: cap = need_w
-    q = __arr_new_raw(cap, wbytes)
-    mem_set(q + 24, 0, cap * wbytes)
-    slot[0] = q
+            (p as *int)[2] = cap
+            slot[0] = p
+    if need_w > old_w: mem_set(p + 24 + old_w * wbytes, 0, (need_w - old_w) * wbytes)
 
 __bit_push = (slot: **u8, bit: int, pk: int):
     n = 0

@@ -1,0 +1,56 @@
+# modes: native native-release web web-release
+$runtime_checks
+# Bits past an array's length start false however the array got its storage, and a freed
+# block's old bytes don't show in the words it grows into.
+A:type = array<bool packed=uint16>
+dirty = (n:int64):>int64 => {
+    let a:array<uint8> = fill(uint8(255) n)
+    let t:int64 = 0
+    loop x in a { t += int64(x) }
+    t
+}
+stain = ():>int64 => {
+    let t:int64 = 0
+    loop n in [1..200) { t += dirty(n) }
+    t
+}
+grow = (@xs:A n:int64):>string => {
+    loop i in [0..n) { xs.push(false) }
+    "{xs.length} {xs.count(true)}"
+}
+main = () => {
+    printl(stain())
+    let pushed:A = []
+    printl(grow(@pushed 30))
+    printl(stain())
+    let made:A = [loop i in [0..100) i % 5 =? 1]
+    printl("{made.length} {made.count(true)}")
+    printl(stain())
+    let filled:A = fill(false 3)
+    printl(grow(@filled 100))
+    printl(stain())
+    let inverted = not made
+    printl(grow(@inverted 60))
+    printl(stain())
+    let part = made[3..20)
+    printl(grow(@part 60))
+    printl(stain())
+    let kept = pushed
+    printl(grow(@pushed 90))
+    printl("{kept.length} {kept.count(true)}")
+    printl(stain())
+    let bytes:array<bool> = fill(false 3)
+    let packed:A = bytes
+    printl(grow(@packed 60))
+    printl(stain())
+    let sized:A = [true]
+    sized.resize(40)
+    printl("{sized.length} {sized.count(true)}")
+    printl(stain())
+    let words:array<uint16> = [uint16(0)]
+    let from_words = words transmute A
+    printl(grow(@from_words 60))
+    printl(stain())
+    let joined = [filled[0..3)... made[0..2)...]
+    printl(grow(@joined 60))
+}
