@@ -46,7 +46,7 @@ main = ():
     lower_test_cli()
     begin_fn("finish_test", 0)
     assert(not eg_active and not math_has_mutable and not math_writes_ready)
-    assert(exact_lower_active == (exact_nodes.len() > 0))
+    assert(exact_lower_active == (exact_marks.len() > 0))
     assert(lower_zeros.len() == 0 and lower_length_guards.len() == 0)
     assert(find_bytes_set(intern("unrelated")) == -1)
     assert(find_bytes_set(intern("__memchr")) == -2)
