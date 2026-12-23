@@ -86,6 +86,31 @@ main = () => {
 REJECTED['sibling_dict_has'] = IDS % ('let known = r.ids.has(3)\n    r.nodes[0]', 'R[]')
 ACCEPTED['sibling_dict_has'] = IDS % ('if r.ids.has(3) {return r.nodes[r.ids[3]]}\n    0', 'R[[5] [3->0]]'), '5\n'
 
+# A contract on an optional's payload or one arm of a union was assumed of the value whatever it
+# held: `none` below n made n positive, an empty range made what follows unreachable, and one
+# arm's length was every arm's.
+ARMS = '''N:int64 = 0
+%s
+main = () => printl(%s)
+'''
+for name, head, body, bad, good, out in (
+    ('empty_range', 'g = (t:addr<(<? N)>|none xs:array<int64>):>int64', 'xs[5]', 'g(none [])', None, ''),
+    ('empty_literal', 'g = (t:addr<(<? 0)>|none xs:array<int64>):>int64', 'xs[5]', 'g(none [])', None, ''),
+    ('bound', 'g = (n:int64 t:int64<5 <=? t <=? n>|none):>int64<(>=? 5)>', 'n', 'g(1 none)', None, ''),
+    ('bound_present', 'g = (n:int64 t:int64<5 <=? t <=? n>|none):>int64<(>=? 5)>', '{if t is? none {return 9}  n}',
+     None, 'g(7 6)', '7\n'),
+    ('other_text', 'g = (u:array<int64 length >? 4>|string):>int64',
+     'match u {x:array<int64> => x[4] y:string => if y[0] =? "a" {1} else {0}}', 'g("")', None, ''),
+    ('own_text', 'g = (u:array<int64 length >? 4>|string):>int64', 'match u {x:array<int64> => x[4] y:string => y.length}',
+     None, 'g("abcde")', '5\n'),
+    ('other_array', 'g = (u:array<int64 length >? 4>|array<string>):>string',
+     'match u {x:array<int64> => "no" y:array<string> => y[0]}', 'g(["a"][1..])', None, ''),
+):
+    if bad:
+        REJECTED[f'arm_{name}'] = ARMS % (f'{head} => {body}', bad)
+    else:
+        ACCEPTED[f'arm_{name}'] = ARMS % (f'{head} => {body}', good), out
+
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):

@@ -10,12 +10,14 @@ from p"facts_capture.dewy" import (fact_capture)
 from p"facts_arith.dewy" import (fact_fresh_type fact_unknown fact_fresh)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_add_projection_new fact_constant fact_new fact_set_bound)
 from p"facts_projection_queries.dewy" import (fact_projection_find fact_projection_find_ref fact_projection_first fact_projection_first_ref fact_projection_after fact_projection_after_ref)
-from p"refine.dewy" import (refine_active ref_self_active fact_pair_transient)
-from p"refine_transfers.dewy" import (ref_assume)
-from p"refine_metadata.dewy" import (ref_encoded ref_has_fields ref_field_refined)
+from p"refine.dewy" import (refine_active ref_predicates ref_self_active fact_pair_transient)
+from p"refine_transfers.dewy" import (ref_assume ref_value)
+from p"facts_conditions.dewy" import (fact_payload_claim)
+from p"refine_metadata.dewy" import (ref_encoded ref_has_fields ref_field_refined ref_interval representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FactBound FactReason FactTerm)
 from p"string_domains.dewy" import (string_set_tests)
-from p"types.dewy" import (T_BOOL T_MATH_INT T_U64 fields is_int prune secrets_seen structs types T_INT T_STR tkind telem)
+from p"types.dewy" import (T_BOOL T_MATH_INT T_U64 fields is_int prune secrets_seen structs types T_INT T_STR tkind telem is_union union_members)
+from p"proofs.dewy" import (ResultEvidence)
 from p"checker_types.dewy" import (tb_prim_hi)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.dewy" import (CV)
@@ -189,7 +191,20 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
     if base =? 0 {return fact_fresh(@s t)}
     if not element {
         let i:ValueBuildWord=fact_projection_find_ref(@s base selector false)
-        if i >=? 0 {return s.projections.ptr[i].value}
+        if i >=? 0 {
+            if selector =? -4 {return fact_payload_read(@s s.projections.ptr[i].value t)}
+            return s.projections.ptr[i].value
+        }
+        if selector =? -4 {
+            # (an arm the declared type already spoke of: fact_payload)
+            let arm=fact_payload_selector(base t)
+            i=if arm =? -4 {-1} else {fact_projection_find_ref(@s base arm false)}
+            if i >=? 0 {
+                let known=ValueBuildWord(s.projections.ptr[i].value)
+                if s.projections.length <? FACT_CAP {fact_add_projection_new(@s FactProjection(base (-4) false known))}
+                return fact_payload_read(@s known t)
+            }
+        }
     }
     else {
         let i:ValueBuildWord=fact_projection_first_ref(@s base)
@@ -357,6 +372,89 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
         ref_assume(t v args @s)
     }
     v
+}
+
+# Payload v read as member t where the value is known to hold that member: its interval, for a
+# payload that was named before that was known (fact_payload). O(atoms of t).
+fact_payload_read=(@s:FactState v:ValueBuildWord t0:ValueBuildWord):>int64=>$unsafe {
+    let t=prune(t0)
+    if not refine_active or types.ptr[t].kind not=? 'refined' {return v}
+    let had=fact_bound(s v)
+    if had.wide {return v}
+    let holds=ref_interval(t had)
+    let lo=max(had.lo holds.lo)
+    let hi=min(had.hi holds.hi)
+    if (lo >? had.lo or hi <? had.hi) and lo <=? hi and not holds.wide {fact_set_bound(@s v FactBound(lo hi had.nz))}
+    v
+}
+# Where a payload named before its value's arm is known is kept: an optional has one, at -4;
+# each member of a union has its own, as the arms share no contract.
+const FACT_ARM_PAYLOAD:int64=-(1 << 44)
+fact_payload_selector=(base:ValueBuildWord t:ValueBuildWord):>int64=>$unsafe {
+    let held=ValueBuildWord(fact_terms[base].type)
+    if held not=? 0 and is_union(fact_type(held)) {FACT_ARM_PAYLOAD - representation_type(t)} else {-4}
+}
+# The tag that says which member optional or union u holds, within its range. O(1).
+fact_payload_tag=(@s:FactState u:ValueBuildWord):>int64=>$unsafe {
+    let tag=fact_project(@s u (-3) false T_INT)
+    let known=fact_bound(s tag)
+    let held=fact_type(ValueBuildWord(fact_terms[u].type))
+    let last=if held not=? 0 and is_union(held) {union_members(held).length - 1} else {1}
+    if known.wide or known.lo <? 0 or known.hi >? last {fact_set_bound(@s tag FactBound(max(0 known.lo) min(last known.hi)))}
+    tag
+}
+# The payload optional or union u has where it holds member t, named without claiming that it
+# does: t's contract is a claim of that arm alone, given as evidence on its tag unless `owed`
+# says the caller gives it. A bound assumed here outright would hold where u is `none` too:
+# `i:addr<(<? n)>|none` would make n more than zero. O(1).
+fact_payload=(@s:FactState u:ValueBuildWord t0:ValueBuildWord owed:bool=false):>int64=>$unsafe {
+    if u =? 0 {return fact_fresh(@s t0)}
+    let selector=fact_payload_selector(u t0)
+    let i=fact_projection_find_ref(@s u selector false)
+    if i >=? 0 {return s.projections.ptr[i].value}
+    let t=prune(t0)
+    if selector not=? -4 {
+        # (a union made with this member, or already read as it)
+        let made=fact_projection_find_ref(@s u (-4) false)
+        if made >=? 0 {
+            let held=ValueBuildWord(s.projections.ptr[made].value)
+            if representation_type(ValueBuildWord(fact_terms[held].type)) =? representation_type(t) {return held}
+        }
+    }
+    let v=fact_new(@s fact_domain(t) FactTerm(type=t))
+    if s.projections.length <? FACT_CAP {fact_add_projection_new(@s FactProjection(u selector false v))}
+    if not owed and refine_active and types.ptr[t].kind =? 'refined' and types.ptr[t].bits not=? -1 {fact_payload_owes(@s u v t)}
+    v
+}
+# The contract t of payload v, as claims of u's member t. O(atoms of t).
+fact_payload_owes=(@s:FactState u:ValueBuildWord v:ValueBuildWord t:ValueBuildWord):>void=>$unsafe {
+    let held=fact_type(ValueBuildWord(fact_terms[u].type))
+    let tag:ValueBuildWord=1
+    if held not=? 0 and is_union(held) {
+        tag=-1
+        loop k in 0.. and m in union_members(held) {
+            if representation_type(m) =? representation_type(t) {tag=k}
+        }
+    }
+    if tag <? 0 {return}
+    # (an interval of its own some value lies in says nothing of any other value)
+    fact_payload_read(@s v t);
+    let base=ValueBuildWord(types.ptr[t].elem)
+    let other=false
+    loop atom in ref_predicates[ValueBuildWord(types.ptr[t].st)] {
+        let simple=(atom.op =? 'lt' or atom.op =? 'le' or atom.op =? 'eq' or atom.op =? 'ne') and atom.a.kind <=? 1 and atom.b.kind <=? 1
+        if not simple {other=true; continue}
+        if representation_type(t) not=? T_U64 and (atom.a.kind =? 1 and atom.b.path.length =? 0 or atom.b.kind =? 1 and atom.a.path.length =? 0) {
+            if atom.op =? 'lt' or atom.op =? 'le' {continue}
+        }
+        let a=ref_value(atom.a v [] base @s)
+        let b=ref_value(atom.b v [] base @s)
+        fact_payload_claim(@s u atom.op a b member=tag)
+    }
+    # (a named limit, a sibling, a membership or a gap: read when the claim is made)
+    if other and s.conditional.length <? 30 {
+        s.conditional.push(ResultEvidence(fact_payload_tag(@s u) tag ValueBuildWord(types.ptr[t].st) [] [] v base))
+    }
 }
 
 # An optional field's payload, read where it is present (a narrowing's -4), holds the
