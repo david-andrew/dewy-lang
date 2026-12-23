@@ -3,12 +3,15 @@ $runtime_checks
 # field of a library type whose fields hold an invariant together (a rational in lowest terms, a
 # UTC label naming one instant, a zoned time whose instant, zone and offset agree, an absolute
 # path). A write outside the library is an error that says to build a new value; the library
-# keeps its internal access. O(1) per field write, on the place check's path.
+# keeps its internal access. O(1) per field write, on the place check's path. A record literal
+# (`let q:rational = [4 2]`) writes those fields too: it does not build such a type.
 from p"ast.dewy" import (nodes)
 from p"check.dewy" import (lib_dir)
+from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"expression_types.dewy" import (ntype)
-from p"types.dewy" import (prune structs types)
+from p"type_ops.dewy" import (dt)
+from p"types.dewy" import (fields prune structs types)
 from p"util.dewy" import (files name_of pos_file pos_in_lib)
 from p"util_ops.dewy" import (path_eq_lib)
 
@@ -50,4 +53,27 @@ sealed_field_write=(n:SealedWord):>void=>$unsafe {
     let why=if reason not=? "" {reason} else {"it is {structs.ptr[si].name}'s own, which the library keeps consistent"}
     let shown=if held =? "" {field} else {"{held}.{field}"}
     fatal(pos "`{shown}` is read-only outside the library: {why}; build a new value instead{example}")
+}
+# Whether the record literal n, written outside the library, would fill the fields a program may
+# not write of the record type t. O(fields).
+sealed_literal=(n:SealedWord t:SealedWord):>bool=>$unsafe {
+    let pos=nodes.ptr[n].pos
+    if types.ptr[t].kind not=? 'struct_' {return false}
+    let si=SealedWord(types.ptr[t].st)
+    let d=SealedWord(structs.ptr[si].decl)
+    if d <=? 0 or not pos_in_lib(nodes.ptr[d].pos) or pos_in_lib(pos) or not files.ptr[SealedWord(pos_file(pos))].is_dewy {return false}
+    if sealed_reason(t) not=? "" {return true}
+    if not files.ptr[SealedWord(pos_file(nodes.ptr[d].pos))].is_dewy {return false}
+    check_struct_fields(si)
+    loop i in [0..SealedWord(structs.ptr[si].nfields)) {
+        let name=name_of(SealedWord(fields.ptr[SealedWord(structs.ptr[si].fields) + i].name)) as array<uint8>
+        if name.length >? 0 and name[0] =? b'_' {return true}
+    }
+    false
+}
+sealed_literal_error=(n:SealedWord t:SealedWord):>void=>$unsafe {
+    let reason=sealed_reason(t)
+    let name=structs.ptr[SealedWord(types.ptr[t].st)].name
+    let instead=if name =? "Rational" or name =? "RationalWord" {" (`4/2`)"} else {""}
+    fatal(nodes.ptr[n].pos "a record literal does not build a {dt(t)} outside the library: {if reason not=? "" {reason} else {"its fields are its own, which the library keeps consistent"}}; make the value with its operators or functions{instead}")
 }
