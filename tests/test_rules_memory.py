@@ -1027,6 +1027,23 @@ main = () => {
 }
 '''
 
+# An array of closures passed to a call is kept for it, a copy `$explicit_copies` asks for: the
+# default build used to empty the variable instead (compiler/x64_baseline.dewy).
+PROGRAMS += r'''
+### closures-passed ! implicit costly copy of array<(():>string)>
+$explicit_copies
+show = (a:array<(():>string)>):>int64 => {
+    let v = a.reversed
+    printl(a.length)
+    v.length
+}
+main = () => {
+    let k:int64 = 1
+    let xs:array<(():>string)> = [() => "a{k}"]
+    printl(show(xs))
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
