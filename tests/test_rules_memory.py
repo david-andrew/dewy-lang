@@ -1105,6 +1105,32 @@ main = () => {
 }
 '''
 
+# A part of a packed grid read as a plain array, and written into a grid stored another way, keeps
+# its elements (compiler/coerce_expression.dewy, lib/std/nd.jo).
+PROGRAMS += r'''
+### packed-grid-part-elsewhere = [true false true true true true] [true false true true true true] / 4 false / 18 false / [false false true false true true true true]
+$runtime_checks
+let k = 1
+main = () => {
+    let bytes:array<bool length=[2 8] packed=uint8> = fill(true 2 8)
+    bytes[0 k*3] = false
+    let plain:array<bool> = bytes[0 [2..7]]
+    let words:array<bool packed=uint64 bit_order='msb_first'> = bytes[0 [2..7]]
+    printl("{plain} {words}")
+    let grid:array<bool length=[2 8]> = fill(false 2 8)
+    grid[[0..1] [2..4]] = bytes[[0..1] [2..4]]
+    grid[0 [2..4]] = bytes[0 [2..4]]
+    grid[1 [2..4]] = plain[0..3)
+    printl("{grid.count(true)} {grid[1 3]}")
+    let wide:array<bool length=[2 10] packed=uint16> = fill(true 2 10)
+    wide[[0..1] [0..7]] = bytes[[0..1] [0..7]]
+    wide[1 [0..2]] = grid[1 [2..4]]
+    printl("{wide.count(true)} {wide[1 1]}")
+    bytes[[0..1] [0 1]] = grid[[0..1] [0 1]]
+    printl("{row(bytes 0)}")
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
