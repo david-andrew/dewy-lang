@@ -61,6 +61,31 @@ main = () => {
 }
 '''
 
+# Running totals and differences of 64-bit integers are exact too.
+PROGRAMS += r'''
+### cumsum-word = [9223372036854775807/9223372036854775808]
+main = () => {
+    let xs:array<int64> = [9223372036854775807 1]
+    printl("{xs.cumsum}")
+}
+### diff-word = [18446744073709551614]
+main = () => {
+    let xs:array<int64> = [(-9223372036854775807) 9223372036854775807]
+    printl("{xs.diff}")
+}
+### cumsum-index = 6/1
+main = () => {
+    let xs:array<int64> = [3 1 2]
+    printl("{xs.cumsum[2]} {xs.diff[1]}")
+}
+### cumsum-store !
+main = () => {
+    let xs:array<int64> = [9223372036854775807 1]
+    let total:int64 = xs.cumsum[1]
+    printl("{total}")
+}
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
