@@ -862,6 +862,49 @@ narrow_use_target=(t:LifetimeWord p:NarrowPlace maybe:bool reads:bool @u:NarrowU
     else if u.first =? 0 {u.first=if maybe {4} else {3}}
 }
 
+# Whether a or b, as written, writes narrowed place p by another of its names: a place made of
+# it or of what it is in (`let q = @y`), the variable itself, or an `@` parameter that may be
+# the same global. O(names in scope + the two, for each such name).
+narrow_named_writes=(p:NarrowPlace a:int64 b:int64):>bool=>$unsafe {
+    if p.root =? 0 {return false}
+    if p.root =? 2 and p.src not=? int64(globals.ptr[p.id].name) and narrow_name_writes(int64(globals.ptr[p.id].name) p.full a b) {return true}
+    let floor=LifetimeWord(ctxs[cx].floor)
+    let i=LifetimeWord(check_scopes.entries.length) - 1
+    loop i >=? floor {
+        let sy=LifetimeWord(check_scopes.entries[i].sym)
+        i -= 1
+        if syms[sy].kind not=? 'local' {continue}
+        let l=LifetimeWord(syms[sy].ref)
+        if l <=? 0 or narrow_local_alias(l) or int64(locals.ptr[l].name) =? p.src {continue}
+        let q=NarrowPlace(root=1 id=int64(l))
+        if LifetimeWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 {q=narrow_place(LifetimeWord(locals.ptr[l].alias))}
+        let path:array<int64>=[]
+        if q.root =? p.root and q.id =? p.id {
+            if q.full.length >? p.full.length {continue}
+            let same=true
+            loop j in [0..q.full.length) and j <? p.full.length {
+                if q.full[j] not=? p.full[j] and q.full[j] not=? 0 and p.full[j] not=? 0 {same=false}
+            }
+            if not same {continue}
+            loop j in [q.full.length..p.full.length) {path.push(p.full[j])}
+        } else {
+            if q.root =? p.root or q.root =? 0 {continue}
+            let lent=if p.root =? 1 {p} else {q}
+            let global=if p.root =? 1 {q} else {p}
+            if LifetimeWord(locals[lent.id].flags) & LF_MUTPARAM =? 0 or not narrow_type_holds(narrow_root_type(global) narrow_root_type(lent)) {continue}
+        }
+        if narrow_name_writes(int64(locals.ptr[l].name) path a b) {return true}
+    }
+    false
+}
+narrow_name_writes=(name:int64 path:array<int64> a:int64 b:int64):>bool=>{
+    let q=NarrowPlace(root=1 src=name path=path)
+    let u=NarrowUse()
+    narrow_use(a q false @u)
+    narrow_use(b q false @u)
+    u.writes
+}
+
 # ---- loops
 # A loop is about to check cond (0: none) and body. A narrowing its first use tests again or
 # replaces, or that it never reads, does not reach its passes; any other it reads is held,
@@ -877,7 +920,7 @@ narrow_loop_start=(cond:int64 body:int64):>void=>{
         let u=NarrowUse(calls=steps)
         narrow_use(cond p false @u)
         narrow_use(body p false @u)
-        let changes=u.writes or (u.calls or narrow_hooked) and narrow_open(p)
+        let changes=u.writes or (u.calls or narrow_hooked) and narrow_open(p) or narrow_named_writes(p cond body)
         if changes and narrow_place_reached(l cond body) {nl_held.push(l)}
         else if changes and (u.first =? 2 or u.first =? 3 or not u.reads) {narrow_drop(l LifetimeWord(nodes[body].pos))}
         else if u.reads {nl_held.push(l)}
@@ -977,6 +1020,6 @@ narrow_defer_end=(mark:int64 body:int64):>void=>{
         let p=narrow_place(LifetimeWord(locals[l].alias))
         let u=NarrowUse()
         narrow_use(body p true @u)
-        if u.writes or (u.calls or narrow_hooked) and narrow_open(p) {narrow_drop(l LifetimeWord(nodes[body].pos))}
+        if u.writes or (u.calls or narrow_hooked) and narrow_open(p) or narrow_named_writes(p 0 body) {narrow_drop(l LifetimeWord(nodes[body].pos))}
     }
 }
