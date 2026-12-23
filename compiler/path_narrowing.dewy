@@ -453,6 +453,16 @@ narrow_expr=(root:int64 ms:array<int64> pos:int64 name:int64):>void=>$unsafe {
     narrow_store_register(nl)
 }
 
+# Whether a, a name for the value of an optional, is of the one rest l was made from (opt_rest_of).
+narrow_rest_reads=(l:PathNarrowWord a:PathNarrowWord):>bool=>$unsafe {
+    let rest=PathNarrowWord(locals.ptr[l].alias)
+    if PathNarrowWord(locals.ptr[l].flags) & LF_ALIAS =? 0 or nodes.ptr[rest].kind not=? 'if_' or nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? PATH_NARROW_LOCAL {return false}
+    let whole=PathNarrowWord(nodes.ptr[a].sym)
+    if PathNarrowWord(locals.ptr[whole].flags) & LF_ALIAS =? 0 or nodes.ptr[PathNarrowWord(locals.ptr[whole].alias)].kind not=? 'unwrap' {return false}
+    let key=path_key(PathNarrowWord(nodes.ptr[PathNarrowWord(nodes.ptr[rest].a)].a))
+    key not=? "" and path_key(PathNarrowWord(nodes.ptr[PathNarrowWord(locals.ptr[whole].alias)].a)) =? key
+}
+
 # `x is? C` on x: (A | B | C)? is `x != none and x is? C` (check_istype); when it fails,
 # x is none or one of the other members: an (A | B)?. x a field path or a global: as the `_`
 # arm of a match on it (opt_wild_narrow_path). O(members).
@@ -482,17 +492,22 @@ narrow_opt_rest_by=(c:int64):>void=>$unsafe {
         let tl=PathNarrowWord(nodes.ptr[ta].sym)
         if PathNarrowWord(locals.ptr[tl].flags) & LF_ALIAS =? 0 or locals.ptr[tl].alias =? 0 {return}
         let al=PathNarrowWord(locals.ptr[tl].alias)
-        # (a later test of the chain: x's payload less the members the earlier ones tested)
+        # (a later test of the chain, or a test of an `(A | B)?` left by an earlier one, which
+        # opt_unwrap_alias made from what that was: x's payload less the members tested before)
+        let whole=ta
         loop nodes.ptr[al].kind =? 'conv' or nodes.ptr[al].kind =? 'narrow' {
             al=PathNarrowWord(nodes.ptr[al].a)
-            if nodes.ptr[al].kind =? 'ident' and nodes.ptr[al].aux =? 1 and PathNarrowWord(locals.ptr[PathNarrowWord(nodes.ptr[al].sym)].flags) & LF_ALIAS not=? 0 {al=PathNarrowWord(locals.ptr[PathNarrowWord(nodes.ptr[al].sym)].alias)}
+            if nodes.ptr[al].kind =? 'ident' and nodes.ptr[al].aux =? 1 and PathNarrowWord(locals.ptr[PathNarrowWord(nodes.ptr[al].sym)].flags) & LF_ALIAS not=? 0 {
+                whole=al
+                al=PathNarrowWord(locals.ptr[PathNarrowWord(nodes.ptr[al].sym)].alias)
+            }
         }
         if nodes.ptr[al].kind not=? 'unwrap' {return}
         let inner=PathNarrowWord(nodes.ptr[al].a)
-        if local and (nodes.ptr[inner].kind not=? 'ident' or PathNarrowWord(nodes.ptr[inner].sym) not=? l) {return}
-        if not local and path_key(inner) not=? key {return}
+        let own=type_eq(prune(PathNarrowWord(nodes.ptr[al].type)) u) and (if local {nodes.ptr[inner].kind =? 'ident' and PathNarrowWord(nodes.ptr[inner].sym) =? l} else {path_key(inner) =? key})
+        if not own and not (local and narrow_rest_reads(l whole)) {return}
         let tested=prune(ntype(ta))
-        if not type_eq(prune(PathNarrowWord(nodes.ptr[al].type)) u) or not is_union(tested) {return}
+        if not is_union(tested) {return}
         let vi=union_index(u union_members(tested)[PathNarrowWord(nodes.ptr[t].aux)])
         if vi <? 0 {return}
         excluded.push(union_members(u)[vi])

@@ -9,9 +9,9 @@ from p"checked_expression_nodes.dewy" import (mk_ident_local)
 from p"ast.dewy" import (NF_CHECKED add_flag mk nodes kid nkids)
 from p"check.dewy" import (LF_ALIAS LF_ASSIGNED LF_ADDR LF_BYREF LF_CAPTURE LF_CAPTURED LF_SHARED LF_EXPOSED LF_MUTPARAM ctxs cx fns locals)
 from p"expr.dewy" import (CV opt_fill_watch)
-from p"path_narrowing.dewy" import (path_alias path_key)
+from p"path_narrowing.dewy" import (copy_path narrow_local path_alias path_key)
 from p"sibling_types.dewy" import (sibling_block)
-from p"types.dewy" import (T_INT T_MATH_INT prune types)
+from p"types.dewy" import (T_INT T_MATH_INT is_union prune types union_members)
 from p"util.dewy" import (files pos_file name_of)
 from p"node_store.dewy" import (node_op)
 
@@ -74,9 +74,23 @@ opt_fill=(j:FillWord lhs:FillWord pos:FillWord):>void=>$unsafe {
 }
 # from here on, optional variable l's name stands for its value
 opt_unwrap_alias=(l:FillWord pos:FillWord):>FillWord=>$unsafe {
+    let t=prune(FillWord(types.ptr[prune(FillWord(locals.ptr[l].type))].elem))
+    let x=l
+    let subject:FillWord=0
+    loop FillWord(locals.ptr[x].flags) & LF_ALIAS not=? 0 and nodes.ptr[FillWord(locals.ptr[x].alias)].kind =? 'if_' {
+        # (x is known not to be a C, an `(A | B)?` made at each read by testing x (opt_rest_of):
+        # x itself is narrowed, so that a write to the name reaches it)
+        subject=FillWord(nodes.ptr[FillWord(nodes.ptr[FillWord(locals.ptr[x].alias)].a)].a)
+        if nodes.ptr[subject].kind not=? 'ident' or nodes.ptr[subject].aux not=? FILL_LOCAL {break}
+        x=FillWord(nodes.ptr[subject].sym)
+    }
+    if subject =? 0 {return opt_unwrap_of(l mk_ident_local(l pos) t pos)}
+    let whole=opt_unwrap_of(l copy_path(subject) FillWord(types.ptr[prune(ntype(subject))].elem) pos)
+    narrow_local(whole (if is_union(t) {union_members(t)} else {[t]}) pos)
+    FillWord(locals.length) - 1
+}
+opt_unwrap_of=(l:FillWord subject:FillWord t:FillWord pos:FillWord):>FillWord=>$unsafe {
     let e=mk('unwrap' pos)
-    let t=FillWord(types.ptr[prune(FillWord(locals.ptr[l].type))].elem)
-    let subject=mk_ident_local(l pos)
     nodes[e].a=int32(subject)
     nodes.ptr[e].type=int32(t)
     add_flag(e NF_CHECKED)

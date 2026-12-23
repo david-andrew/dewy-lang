@@ -15,7 +15,7 @@ from p"ast.dewy" import (NF_AT NF_MUT has_flag kid kids nkids nodes)
 from p"check.dewy" import (FK_GENERATOR LF_ALIAS LF_CAPTURE LF_MUTPARAM LF_SHARED LF_UNNARROWED LF_VALUECAP check_scopes ctxs cx fns globals locals mod_bits name_first name_mod name_next name_sym narrow_changes syms universe)
 from p"checker_expr.dewy" import (lookup)
 from p"checker_narrow_rollback.dewy" import (narrow_restore)
-from p"checker_narrow_writes.dewy" import (narrow_store_finish)
+from p"checker_narrow_writes.dewy" import (narrow_store_finish narrowed_var)
 from p"checker_state.dewy" import (cx_fast_inst local_outer narrow_cur_watched narrow_fns_n narrow_fns_p)
 from p"checks_stmt_hooks.dewy" import (stmt_terminates)
 from p"checks_thin.dewy" import (narrow_invalidate narrow_store_keeps)
@@ -133,8 +133,13 @@ let nl_lost:array<[int64 int64 int64 int64]>=[]
 narrow_drop=(l:LifetimeWord pos:LifetimeWord):>void=>{
     let p=narrow_place(LifetimeWord(locals[l].alias))
     nl_lost.push([int64(ctxs[cx].inst) p.root p.id pos])
-    narrow_invalidate(l)
-    if path_narrows >? 0 and l <? path_rooted_l.length and path_rooted_l[l] {path_forget("#L{l}")}
+    # (`x is? A` of an `(A | B)?` is two narrowings, of a value and of its member)
+    let e=l
+    loop e >? 0 and narrow_local_alias(e) {
+        narrow_invalidate(e)
+        if path_narrows >? 0 and e <? path_rooted_l.length and path_rooted_l[e] {path_forget("#L{e}")}
+        e=LifetimeWord(narrowed_var(e))
+    }
 }
 # The place n stands for. O(path and alias depth).
 narrow_place=(n:LifetimeWord):>NarrowPlace=>$unsafe {
