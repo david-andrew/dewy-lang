@@ -116,6 +116,24 @@ lx_def_at=(code:array<Ins> v:int64 s:int64 e:int64):>int64=>$unsafe {
     at
 }
 
+# the position of the one definition of v in [s, e), when every path to p in the same iteration
+# passes it (-1 otherwise): a value made under a condition may still be an older one at p.
+# Each construct open there must still be open at p, in the same arm of an if.
+lx_def_before=(code:array<Ins> v:int64 s:int64 e:int64 p:int64):>int64=>$unsafe {
+    let at=lx_def_at(code v s e)
+    if at <? 0 or at >=? p {return -1}
+    let depth:LoopWord=0
+    loop q in [LoopWord(at) + 1..p) {
+        let op=code[q].op
+        if op =? 'block' or op =? 'loop' or op =? 'if_' {depth+=1}
+        else if op =? 'end' {
+            depth-=1
+            if depth <? 0 {return -1}
+        } else if op =? 'else_' and depth =? 0 {return -1}
+    }
+    at
+}
+
 # x as the counter times lx_tc, plus the terms, plus lx_tk: from additions and subtractions the loop
 # makes before position p of what it does not change; false when it is something else
 let lx_terms:array<int64>=[]
@@ -139,8 +157,8 @@ lx_decomp=(code:array<Ins> L:CLoop x:int64 sgn:int64 p:int64 depth:int64):>bool=
         return true
     }
     if depth >? 4 {return false}
-    let q=lx_def_at(code x body L.inc)
-    if q <? 0 or q >? p {return false}
+    let q=lx_def_before(code x body L.inc p)
+    if q <? 0 {return false}
     let xi=code[q]
     let next=LoopWord(depth) + 1
     if (xi.op =? 'checked_add' or xi.op =? 'checked_sub') and xi.c not=? 0 {return false}
@@ -159,8 +177,8 @@ lx_inv_made=(code:array<Ins> L:CLoop v:int64 p:int64 depth:int64):>bool=>$unsafe
     if v =? L.ctr or depth >? 5 {return false}
     let body=LoopWord(L.pl) + 1
     if is_kv(v) or not lx_defined_in(code v body L.pe) {return true}
-    let q=lx_def_at(code v body L.inc)
-    if q <? 0 or q >? p {return false}
+    let q=lx_def_before(code v body L.inc p)
+    if q <? 0 {return false}
     let xi=code[q]
     let next=LoopWord(depth) + 1
     if xi.op =? 'mov' {return lx_inv_made(code L int64(xi.a) q next)}
@@ -199,7 +217,7 @@ lx_checks=(code:array<Ins> ends:array<int64> L:CLoop):>array<LCheck>=>$unsafe {
         }
         if not plain {continue}
         let c=int64(ins.a)
-        let d=lx_def_at(code c body L.inc)
+        let d=lx_def_before(code c body L.inc p)
         if d <? 0 {continue}
         let cd=code[d]
         if cd.op =? 'geu' {
@@ -214,7 +232,7 @@ lx_checks=(code:array<Ins> ends:array<int64> L:CLoop):>array<LCheck>=>$unsafe {
                 out.push(LCheck(p int64(q) d 1 x 0 len []))
                 continue
             }
-            let xd=lx_def_at(code x body L.inc)
+            let xd=lx_def_before(code x body L.inc d)
             if xd >=? 0 and code[xd].op =? 'add' and int64(code[xd].a) =? L.ctr and is_kv(int64(code[xd].b)) and lx_def_at(code L.ctr body L.inc) <? 0 {
                 out.push(LCheck(p int64(q) d 3 x kv_of(int64(code[xd].b)) len []))
                 continue
@@ -223,7 +241,7 @@ lx_checks=(code:array<Ins> ends:array<int64> L:CLoop):>array<LCheck>=>$unsafe {
             lx_terms=[]
             lx_tk=0
             lx_tc=0
-            if not lx_decomp(code L x 1 p 0) {continue}
+            if not lx_decomp(code L x 1 d 0) {continue}
             if lx_tk <=? -(1 << 40) or lx_tk >=? (1 << 40) or lx_terms.length >? 4 {continue}
             if lx_tc =? 1 and lx_terms.length =? 0 {out.push(LCheck(p int64(q) d 3 x lx_tk len []))}
             else if lx_tc =? 1 {out.push(LCheck(p int64(q) d 3 x lx_tk len lx_terms))}
