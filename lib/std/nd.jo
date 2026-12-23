@@ -801,11 +801,28 @@ mean = (m: f64[,], axis: int) -> f64[,]:
     n = m.shape[axis]
     if n == 0: panic("mean along an empty axis")
     s ./ f64(n)
+# (integers: the mean of the exact totals)
+mean = (m: int[,], axis: int) -> f64[,]:
+    s = __nd_exact_sum(m, axis)
+    n = m.shape[axis]
+    if n == 0: panic("mean along an empty axis")
+    NDArray(s.data.map((x: __dewy_int): f64(x) / f64(n)), s.shape)
 mean = (m: f32[,], axis: int) -> f32[,]:
     s = __nd_reduce(m, axis, 0)
     n = m.shape[axis]
     if n == 0: panic("mean along an empty axis")
     s ./ f32(n)
+
+# (any other elements, as `mean(xs)` takes them along each line)
+mean[T] = (m: T[,], axis: int):
+    r = m.shape.len()
+    if axis < 0 or axis >= r: panic("axis {axis} of an array of shape {__shape_str(m.shape)}")
+    n = m.shape[axis]
+    if n == 0: panic("mean along an empty axis")
+    inner = __nd_size(m.shape[axis + 1..])
+    cells = __nd_size(m.shape[..axis)) * inner
+    out = [loop i in [0..cells): __mean_of([loop k in [0..n): m.data[(i / inner * n + k) * inner + i % inner]], n)]
+    NDArray(out, m.shape[..axis) + m.shape[axis + 1..])
 
 # op: 0 sum, 1 min, 2 max
 __nd_reduce[T] = (m: T[,], axis: int, op: int) -> T[,]:
