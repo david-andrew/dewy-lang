@@ -790,7 +790,13 @@ __nd_reduce[T] = (m: T[,], axis: int, op: int) -> T[,]:
     outer = __nd_size(m.shape[..axis))
     inner = __nd_size(m.shape[axis + 1..])
     out: T[]
-    if op == 0:
+    # (a record adds from its first element on, as sum(xs) does)
+    first = 0
+    when __integer_mode(T) == 8 or __integer_mode(T) == 9:
+        if op == 0 and n > 0: first = 1
+    when __integer_mode(T) == 9:
+        if n == 0: panic("sum along an empty axis, whose elements have no zero value")
+    if op == 0 and first == 0:
         z: T
         out = fill(z, outer * inner)
     else:
@@ -798,7 +804,7 @@ __nd_reduce[T] = (m: T[,], axis: int, op: int) -> T[,]:
         loop o in [0..outer):
             loop i in [0..inner): out.push(m.data[o * n * inner + i])
     loop o in [0..outer):
-        loop k in [0..n):
+        loop k in [first..n):
             src = (o * n + k) * inner
             dst = o * inner
             if op == 0:
@@ -1306,7 +1312,7 @@ __nd_scale[T] = (m: T[,], k: T):
     when __integer_mode(T) == 0 or __integer_mode(T) == 1: return __dewy_int.(m) .* __dewy_int(k)
     else: return m .* k
 (/)[T] = (m: T[,], k: T):
-    when __integer_mode(T) != -1: return __dewy_divide.(m, k)
+    when __integer_mode(T) != -1 and __integer_mode(T) < 8: return __dewy_divide.(m, k)
     else: return m ./ k
 (+)[T, U] = (a: T[,], b: U[,]):
     if a.shape != b.shape: panic("adding arrays of shapes {__shape_str(a.shape)} and {__shape_str(b.shape)}")

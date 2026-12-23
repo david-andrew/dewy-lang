@@ -3,7 +3,7 @@ from p"numeric_library_types.dewy" import (is_nd)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.dewy" import (kid nkids nodes)
-from p"check.dewy" import (fns lib_dir modules)
+from p"check.dewy" import (fns lib_dir modules zeroless_records)
 from p"directive_rules.dewy" import (dir_defer dir_defer_silent)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_gpu_array is_gpu_buffer is_map_type nd_elem)
@@ -626,6 +626,17 @@ fact_nonempty_call=(n:LibraryWord):>bool=>$unsafe {
     if fact_name_mean =? 0 {fact_name_mean=intern("mean")}
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
     let name=LibraryWord(nodes.ptr[d].name)
+    # (records with no zero value: the others' sum of nothing is theirs)
+    if zeroless_records.length >? 0 {
+        if fact_name_sum =? 0 {fact_name_sum=intern("sum")}
+        if name =? fact_name_sum {
+            let rt0=representation_type(ntype(kid(n 0)))
+            let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
+            if is_nd(rt0) {return path_eq_lib(path lib_dir "/std/nd.jo") and zeroless_records.has(prune(nd_elem(rt0)))}
+            let rk=tkind(rt0)
+            return (rk =? 'array' or rk =? 'fixed') and path_eq_lib(path lib_dir "/core/array.jo") and zeroless_records.has(prune(telem(rt0)))
+        }
+    }
     if name not=? fact_name_take and name not=? fact_name_peek and name not=? fact_name_peek_priority and name not=? fact_name_least and name not=? fact_name_most and name not=? fact_name_mean {return false}
     let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
     if name =? fact_name_mean {

@@ -1053,6 +1053,9 @@ the elements' bounds times the length's (a literal's elements one by one, a
 comprehension's values, a fill) bound the sum, so `let total:int64 = sum(bytes)` of an
 `array<uint8>` proves, while the sum of an unbounded `array<int64>` parameter does not fit
 an `int64` without a guard or `$runtime_checks`.
+Records with an `__add__` add with it from the first element on, and no elements give the
+record's zero value; when a field's contract leaves the record none, `sum(xs)` needs
+`length >? 0` as `min(xs)` does.
 `product(xs)` multiplies the elements of any number array (`product([2 3 4])` is 24, and an
 empty array gives 1). An integer array's product, of any width, is an exact `int`, so it
 never overflows and has nothing to prove.

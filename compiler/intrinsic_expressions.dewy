@@ -56,7 +56,7 @@ from p"checks_thin.dewy" import (dewy_channel_loop_type dewy_iterator_type fs_em
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_module_lookup.dewy" import (demand_name module_lookup)
 from p"data_access.dewy" import (data_access_note)
-from p"check.dewy" import (FK_INIT lib_dir ctxs cx fns globals locals prelude syms throwing_iters value_loops)
+from p"check.dewy" import (FK_INIT lib_dir ctxs cx fns globals locals prelude syms throwing_iters value_loops zeroless_records)
 from p"checker_state.dewy" import (place_growth live_body_indexes local_record_literals pending_set_node psite_move psite_note prelude_sym)
 from p"pending_sets.dewy" import (pending_set_create pending_set_is pending_set_unsettled_node_error)
 from p"concurrency_types.dewy" import (concurrency_require_zero)
@@ -67,6 +67,7 @@ from p"checker_type_entries.dewy" import (check_struct_fields get_fn_inst)
 from p"checker_expr.dewy" import (check_expr check_intrinsic)
 from p"checks_value_hooks.dewy" import (call_shaped_rows expr_shaped_rows nested_rows)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
+from p"numeric_library_types.dewy" import (bundled_bigint_type)
 from p"checks_builders.dewy" import (bc_block bc_bool bc_call bc_field bc_ident bc_int bc_let bc_map_keys bc_method bc_stmt bc_str)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"checked_expression_nodes.dewy" import (bc_assign bc_bin type_node_of)
@@ -779,10 +780,20 @@ ir_math_misc=(n:int64 id:int64 args0:array<int64> nargs:int64 expected:int64):>i
     let r=T_VOID
     let args=args0
     if id =? int64(IN.integer_mode) {
-        # Private library dispatch: signedness and overflow policy, erased now.
+        # Private library dispatch: signedness and overflow policy, erased now. A program's record is
+        # 8, or 9 when its zero value is not one (a contract on a field refutes it).
         nargs_check(n nargs 1 1 "__integer_mode")
-        let t=representation_type(expr_as_type(args[0]))
+        let whole=prune(expr_as_type(args[0]))
+        let t=representation_type(whole)
         let mode=if t =? T_MATH_INT {-2} else if not is_int(t) {-1} else {2 * int_policy(t) + (if types.ptr[t].sign {1} else {0})}
+        if mode =? -1 and types.ptr[t].kind =? 'struct_' and not bundled_rational_type(t) and not bundled_bigint_type(t) and not is_quantity(t) {
+            let seen:array<int64>=[]
+            mode=8
+            if not zero_value_meets(whole true @seen) {
+                mode=9
+                zeroless_records[whole]=true
+            }
+        }
         nodes[n] = Node(kind = 'int_lit' pos = nodes.ptr[n].pos ival = mode type = int32<overflow='wrap'>(T_INT) flags = int32<overflow='wrap'>(NF_LITERAL | NF_CHECKED))
         return T_INT
     }
