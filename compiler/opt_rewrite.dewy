@@ -2080,8 +2080,12 @@ ow_select_null_deref=(d:int64):>int64=>$unsafe {
 # Is v's current value known nonnegative? A bounded look back over the output for
 # its nearest definition: a nonnegative mask, directly or through copies. Entering
 # a construct keeps that definition dominating; a join or loop head ends the search.
-# Asked only at a division by a constant: O(1), no state.
-ow_nonnegative_in=(base:ptr<Ins> n:int64 v0:int64):>bool=>$unsafe {
+# Asked only at a division by a constant: O(1), no state. Registers from `recorded` on
+# (those the fast pass's divisions make) have no record in o_regs: what stands there is an
+# earlier function's.
+ow_known_from=(v:int64 recorded:int64 least:int64):>bool=>$unsafe {v <? recorded and ow_is_k(v) and o_regs[v].cval >=? least}
+ow_nonnegative_in=(base:ptr<Ins> n:int64 v0:int64 recorded:int64):>bool=>$unsafe {
+    if v0 >=? recorded {return false}
     if ow_is_k(v0) {return o_regs[v0].cval >=? 0}
     if int64(o_regs[v0].dop) =? -2 and o_regs[v0].dvb =? o_regs[v0].ver {return true}
     let v=v0
@@ -2103,23 +2107,26 @@ ow_nonnegative_in=(base:ptr<Ins> n:int64 v0:int64):>bool=>$unsafe {
             if depth >? 0 {return false}
             if op =? 'mov' {
                 v=int64(ins[0].a)
+                if v >=? recorded {return false}
                 if ow_is_k(v) {return o_regs[v].cval >=? 0}
             }
             else if op =? 'iconst' {return ins[0].imm >=? 0}
             else if op =? 'zext8' or op =? 'zext16' or op =? 'zext32' {return true}
             else if op =? 'and_' {
-                return (ow_is_k(int64(ins[0].b)) and o_regs[int64(ins[0].b)].cval >=? 0) or (ow_is_k(int64(ins[0].a)) and o_regs[int64(ins[0].a)].cval >=? 0)
+                return ow_known_from(int64(ins[0].b) recorded 0) or ow_known_from(int64(ins[0].a) recorded 0)
             }
             else if op =? 'shrs' {
                 v=int64(ins[0].a)
+                if v >=? recorded {return false}
                 if ow_is_k(v) {return o_regs[v].cval >=? 0}
             }
             else if op =? 'shru' {
-                if ow_is_k(int64(ins[0].b)) and (o_regs[int64(ins[0].b)].cval & 63) >? 0 {return true}
+                if ow_known_from(int64(ins[0].b) recorded 1) and (o_regs[int64(ins[0].b)].cval & 63) >? 0 {return true}
                 v=int64(ins[0].a)
+                if v >=? recorded {return false}
                 if ow_is_k(v) {return o_regs[v].cval >=? 0}
             }
-            else if op =? 'remu' {return ow_is_k(int64(ins[0].b)) and o_regs[int64(ins[0].b)].cval >? 0}
+            else if op =? 'remu' {return ow_known_from(int64(ins[0].b) recorded 1)}
             else if op =? 'load' and (int64(ins[0].c) & 15) <? 8 and (int64(ins[0].c) & 48) =? 0 {return true}
             else {return false}
         }
@@ -2127,7 +2134,7 @@ ow_nonnegative_in=(base:ptr<Ins> n:int64 v0:int64):>bool=>$unsafe {
     }
     false
 }
-ow_nonnegative=(v0:int64):>bool=>$unsafe {ow_nonnegative_in(o_out o_count v0)}
+ow_nonnegative=(v0:int64):>bool=>$unsafe {ow_nonnegative_in(o_out o_count v0 o_reg_count)}
 # simplify one instruction, appending the result to o_out
 # One opcode-directed forward transfer. Only scalar arithmetic enters folding;
 # memory/call/vector/control operations go directly from rewriting to CSE/emission.
@@ -5071,7 +5078,7 @@ fl_div_bin=(@out:array<Ins> op:Op d:int64 a:int64 b:int64):>int64=>{
     d
 }
 
-fl_div_nonneg=(out:array<Ins> v0:int64):>bool=>$unsafe {ow_nonnegative_in(out.ptr out.length v0)}
+fl_div_nonneg=(out:array<Ins> v0:int64):>bool=>$unsafe {ow_nonnegative_in(out.ptr out.length v0 opt_fast_nv)}
 
 fl_expand_const_divs=():>void=>$unsafe {
     let code=ir.code

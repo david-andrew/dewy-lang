@@ -202,6 +202,11 @@ sra_lane_of=(v:SraWord i:SraWord):>SraWord=>$unsafe {
     let slot=SraWord(sra_values[v].slot)
     sra_lanes[(slot << (sra_lshift & 63)) + (SraWord(sra_values[v].offset) >> (sra_shift(sra_slots[slot].width) & 63)) + i].reg
 }
+# The lane an access at byte `off` from the address v takes: only their sum is a whole lane's.
+sra_lane_at=(v:SraWord off:SraWord):>SraWord=>$unsafe {
+    let slot=SraWord(sra_values[v].slot)
+    sra_lanes[(slot << (sra_lshift & 63)) + ((SraWord(sra_values[v].offset) + off) >> (sra_shift(sra_slots[slot].width) & 63))].reg
+}
 
 # Definition updates are O(removed + emitted operations), with no rebuild.
 # SRA preserves control structure. Uses/CFG are indexed once after its rewrite;
@@ -552,7 +557,7 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
                     o_regs[d].ndef-=1
                     let width=sra_slots[SraWord(sra_values[a].slot)].width
                     let ty=if width =? 8 {VF} else {VS}
-                    let x=sra_lane_of(a SraWord(ins[0].imm) >> (sra_shift(width) & 63))
+                    let x=sra_lane_at(a SraWord(ins[0].imm))
                     if c & M_FLOAT not=? 0 {sra_emit(@out Ins('mov' int8<overflow='wrap'>(ty) SraI32(d) SraI32(sra_as_ty(@out x ty)) 0 0 0))}
                     else if width =? 8 {sra_emit(@out Ins('mov' VI SraI32(d) SraI32(sra_as_ty(@out x VI)) 0 0 0))}
                     else {
@@ -567,7 +572,7 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
                 if sra_is_p(a) {
                     let b=SraWord(ins[0].b)
                     if sra_address(b) >=? 0 {sra_nested=true}
-                    let x=sra_lane_of(a SraWord(ins[0].imm) >> (sra_shift(sra_slots[SraWord(sra_values[a].slot)].width) & 63))
+                    let x=sra_lane_at(a SraWord(ins[0].imm))
                     sra_emit(@out Ins('mov' int8<overflow='wrap'>(vtype(x)) SraI32(x) SraI32(sra_as_ty(@out b SraWord(vtype(x)))) 0 0 0))
                 } else {out.push(ins[0])}
             }
