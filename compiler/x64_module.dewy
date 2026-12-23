@@ -4,6 +4,8 @@ $runtime_checks
 # Complete x64 module emission and relocation walks. Fixed input tables are
 # borrowed through each walk; code patches retain copy-on-write behavior.
 from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE R10 R11 R8 R9 RAX RBP RBX RCX RDI RDX RSI RSP VX XWord b b16 b24 b32 jcc8 jcc32 jmp8 jmp32 jmp_back lea load_sized mem modrr mov_imm mov_mr mov_rm mov_rr op_rm op_rr patch32 patch_here rel_fixup_lea rex sse_rm store_sized use_index vmov_mr vmov_rm vmov_rr x_code x_data_fix x_encode_begin x_encode_end x_no_short_jcc)
+from p"ir.dewy" import (dbg_on)
+from p"native_debug.dewy" import (dbg_cfi)
 from p"x64_emit.dewy" import (CALL_IF_SHARED VI cabi_fix call_fix call_sites int_arg_regs ld line_rows row_pos rsp_row rsp_rows stub_fix)
 win_virtual_alloc=(at:XWord size:XWord kind:XWord iat:XWord):>void=>$unsafe {
     mov_imm(RCX  at)
@@ -1420,6 +1422,14 @@ x64_emit_buf_append_str_fast=(fn_start:XWord decl_pos:XWord reserve_lf:XWord):>v
     rsp_row(-1)
 }
 
+# (-g) how a debugger unwinds a stub that keeps every register (native_debug.dewy's dbg_cfi):
+# from its push rbp to its ret, with the registers it pushes after mov rbp, rsp. Without this a
+# breakpoint in a drop method called through one shows no caller.
+xm_stub_frame=(start:XWord):>void=>$unsafe {
+    if not dbg_on {return}
+    let end_=XWord(x_code[0].length)
+    dbg_cfi.extend([start end_ - start 4 7 5 -24 4 -32 1 -40 8 -48 9 -56 10 -64 11 -72 1 end_ - start - 1])
+}
 # machine code stubs for non-local control transfer
 x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWord=-1 free_lf:XWord=-1 ts_main_off:XWord=-1):>void=>$unsafe {
     x_encode_begin(2048)
@@ -1527,6 +1537,7 @@ x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWo
     loop x in xm_bytes1 {b(x)}
     if frames {rsp_row(0)}
     b(0xC3)
+    xm_stub_frame(stub_addr[12])
     # GPR-only variant of stub 12 for functions with no live XMM registers.
     loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
     if stub_addr.length <=? 13 {stub_addr.push(-1)}
@@ -1539,6 +1550,7 @@ x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWo
     loop x in xm_bytes1 {b(x)}
     if frames {rsp_row(0)}
     b(0xC3)
+    xm_stub_frame(stub_addr[13])
     # Compact baseline RC stubs: 14..16 tail-jump to stub 12 (XMM+GPR), 18..20 to stub 13 (GPR-only).
     if rc_mask not=? 0 {
         loop stub_addr.length <? 21 {stub_addr.push(-1)}
@@ -1624,6 +1636,7 @@ x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWo
         loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
         stub_addr[21] = XWord(x_code[0].length)
         x64_emit_free_fast(ts_main_off frames)
+        let kept=XWord(x_code[0].length)
         loop x in xm_bytes4 {b(x)}
         if frames {rsp_row(-1)}
         loop x in xm_bytes3 {b(x)}
@@ -1636,9 +1649,11 @@ x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWo
         loop x in xm_bytes1 {b(x)}
         if frames {rsp_row(0)}
         b(0xC3)
+        xm_stub_frame(kept)
         loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
         stub_addr[22] = XWord(x_code[0].length)
         x64_emit_free_fast(ts_main_off frames)
+        kept=XWord(x_code[0].length)
         loop x in xm_bytes4 {b(x)}
         if frames {rsp_row(-1)}
         loop x in xm_gpr_save {b(x)}
@@ -1649,6 +1664,7 @@ x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWo
         loop x in xm_bytes1 {b(x)}
         if frames {rsp_row(0)}
         b(0xC3)
+        xm_stub_frame(kept)
     }
     x_encode_end()
 }

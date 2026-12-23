@@ -4,6 +4,8 @@ $runtime_checks
 # and policy once; output symbol/debug publication stays with object writers.
 from p"arm64_encode.dewy" import (ArmWord)
 from p"x64.dewy" import (code)
+from p"ir.dewy" import (dbg_on)
+from p"native_debug.dewy" import (dbg_cfi)
 from p"arm64_encode.dewy" import (A_SP AC_NE AC_LO w32 rd32 wr32 a_movz a_mov_imm a_mov a_add_imm a_sub_imm a_rrr A_ADD a_cmp a_bl a_blr a_br a_ret a_svc a_ldr a_str a_patch_adrp)
 from p"arm64_emit.dewy" import (CALL_IF_SHARED a_call_fix a_stub_fix a_faddr_fix a_data_fix a_adr_data arm64_emit)
 arm64_emit_stubs=(@stub_addr:array<int64>):>void=>$unsafe {
@@ -104,6 +106,16 @@ arm64_emit_stubs=(@stub_addr:array<int64>):>void=>$unsafe {
     w32(0x910003BF)
     w32(0xA8C17BFD)
     a_ret()
+    if dbg_on {
+        # (-g: how a debugger unwinds it, as x64_module.dewy's xm_stub_frame)
+        let start=ArmWord(stub_addr[12])
+        dbg_cfi.extend([start ArmWord(code.length) - start 8 12])
+        loop i in [ArmWord(0)..ArmWord(6)) {
+            let pr=arm64_stub_pairs[i]
+            dbg_cfi.extend([ArmWord(pr[0]) 16 * i - 624 ArmWord(pr[1]) 16 * i - 616])
+        }
+        dbg_cfi.extend([1 ArmWord(code.length) - start - 4])
+    }
     stub_addr[11] = ArmWord(code.length)
     w32(0xD344FC09)
     w32(0xD37CED29)
