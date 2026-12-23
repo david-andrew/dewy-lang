@@ -1,0 +1,45 @@
+# Plain integers in GPU code answer as on the CPU where a guard, a loop or a buffer's length keeps
+# their arithmetic within a shader's word.
+$runtime_checks
+W:type=int32<overflow='wrap'>
+U:type=uint32<overflow='wrap'>
+P:type=[xs:GpuBuffer<W> ys:GpuBuffer<W> out:GpuBuffer<W>]
+
+sums=(x:W y:W):>W=>{
+    let a=int32(x)
+    let b=int32(y)%1000
+    let r:W=0
+    if b+1 >? 5 {r+=1}
+    if a <? 1000000 and a >? -1000000 and a*2+1 <? 5 {r+=2}
+    if W(a+1) >? 5 {r+=4}
+    let small=uint8(b*b%256)
+    if int32(small)-100 <? 0 {r+=8}
+    if -b <? 5 {r+=16}
+    let u=uint32(b*b)
+    r+=int32((u xor (u<<13)) and 65535)*32
+    # (bounded by a counting loop, and a wrapping type, which needs no proof)
+    let xs:array<int32 length=8>=[3 1 4 1 5 9 2 6]
+    loop i in [0..7) {if xs[i+1]*2 >? 9 {r+=W(i*i+1)}}
+    if x+1 >? 5 {r+=7}
+    let count=0
+    if b >? 0 {count=b*3}
+    r+=W(count)
+    return r+W((a*7+3) and 1023)*W(4194304)+W(sign(b)*3)
+}
+k=(id:int64 u:P):>void=>{
+    if id <? 0 or id >=? 6 or id >=? u.xs.length or id >=? u.ys.length or id >=? u.out.length {return}
+    let next:W=0
+    if id+1 <? u.xs.length {next=u.xs[id+1]}
+    u.out[id]=sums(u.xs[id] u.ys[id])-next
+}
+main=()=>{
+    let xs:array<W>=[0 7 -7 99 -2147483648 2147483647]
+    let ys:array<W>=[5 -5 999 2 -2147483648 2147483647]
+    let out=gpu_buffer<W>(6)
+    dispatch(compute(@k) 6 P(gpu_buffer(xs) gpu_buffer(ys) out))
+    printl(cpu(out))
+    let expected:array<W>=[]
+    loop i in [0..6) {expected.push(sums(xs[i] ys[i])-(if i+1 <? 6 {xs[i+1]} else {W(0)}))}
+    printl(expected)
+    printl(flatten(cpu(sums.(gpu(xs) gpu(ys)))))
+}

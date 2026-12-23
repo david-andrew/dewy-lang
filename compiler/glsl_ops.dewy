@@ -6,7 +6,7 @@ from p"ast.dewy" import (NF_INCLUSIVE has_flag kid nkids nodes)
 from p"checker_tokens.dewy" import (Tok)
 from p"check.dewy" import (LF_ALIAS LF_ASSIGNED LF_MUTPARAM fns locals)
 from p"checked_eval.dewy" import (cx_token_values)
-from p"exact.dewy" import (exact_ranges)
+from p"exact.dewy" import (exact_range_meta exact_ranges)
 from p"exact_marks.dewy" import (exact_proved)
 from p"expr.dewy" import (CV)
 from p"glsl.dewy" import (gl_done gl_param_copies gl_stage sl_caller sl_calls sl_exact_defs sl_proved)
@@ -104,8 +104,19 @@ sl_word_check=(e:GlslWord):>void=>$unsafe {
     }
     # (Jo's library shaders hold its `int` words in 32 bits by design)
     if types.ptr[t].bits <=? 32 or not dewy_at(pos) {
-        # (a literal converted to a 32-bit type keeps its low 32 bits: exact)
-        if k =? 'conv' and nodes.ptr[GlslWord(nodes.ptr[e].a)].kind =? 'int_lit' {sl_proved[GlslWord(nodes.ptr[e].a)]=true}
+        let a=GlslWord(nodes.ptr[e].a)
+        # (a literal converted to a 32-bit type, or +, - and * under a wrapping conversion, keep
+        # their low 32 bits: exact)
+        if k =? 'conv' and (nodes.ptr[a].kind =? 'int_lit' or nodes.ptr[e].aux =? int32(int64(CV.wrap_int)) and types.ptr[sl_type(ntype(a))].kind =? 'int_' and sl_ring(a)) {sl_prove(a)}
+        else if dewy_at(pos) and int_policy(t) =? 0 {
+            # (`(x << 3) and 255`: a mask's low bits, which wrapping keeps)
+            let b=GlslWord(nodes.ptr[e].b)
+            if k =? 'binary' and cx_token_values.ptr[GlslWord(node_op(nodes.ptr[e].op_ext))] =? 'amp' {
+                if nodes.ptr[b].kind =? 'int_lit' and nodes.ptr[b].ival >=? 0 and sl_ring(a) {sl_prove(a)}
+                if nodes.ptr[a].kind =? 'int_lit' and nodes.ptr[a].ival >=? 0 and sl_ring(b) {sl_prove(b)}
+            }
+            sl_arith_check(e t)
+        }
         return
     }
     # (3000000000 in a signed word is negative: `a <? 3000000000` would answer the opposite)
@@ -129,6 +140,41 @@ sl_saturate_check=(t:GlslWord op:Tok pos:GlslWord):>void=>{
 }
 sl_saturate_err=(t:GlslWord pos:GlslWord):>void=>{
     gl_err(pos "saturating arithmetic ({dt(t)}) is not available in shaders, whose integers wrap: bound the operands (`clamp`, or a guard) and use a plain integer type, or compute it on the CPU")
+}
+# Reject arithmetic whose exact value the facts do not keep within its type t of at most 32 bits:
+# `i + 1 >? 5` is true of `int32.max` on the CPU, and a shader's word wraps. (Bitwise operations,
+# `>>`, `%` and unsigned `//` of such values stay within it.) O(nodes under e).
+sl_arith_check=(e:GlslWord t:GlslWord):>void=>$unsafe {
+    let k=nodes.ptr[e].kind
+    if k not=? 'binary' and k not=? 'unary' {return}
+    let op=cx_token_values.ptr[GlslWord(node_op(nodes.ptr[e].op_ext))]
+    let sign=types.ptr[t].sign
+    if k =? 'unary' and op not=? 'minus' {return}
+    if op not=? 'plus' and op not=? 'minus' and op not=? 'star' and op not=? 'shl' and not (op =? 'slash' and sign) {return}
+    if op =? 'slash' and nodes.ptr[GlslWord(nodes.ptr[e].b)].kind =? 'int_lit' and nodes.ptr[GlslWord(nodes.ptr[e].b)].ival not=? -1 {return}
+    let bits=GlslWord(types.ptr[t].bits)
+    let r=sl_arith_range(e)
+    if r.length >? 0 {
+        let lo=if sign {-(GlslWord(1) << (bits - 1))} else {GlslWord(0)}
+        let hi=if sign {(GlslWord(1) << (bits - 1)) - 1} else {(GlslWord(1) << bits) - 1}
+        if r[0] >=? lo and r[1] <=? hi {return}
+    }
+    if e <? exact_ranges.length and exact_ranges.ptr[e] >? int8(0) {
+        let width=GlslWord(exact_ranges.ptr[e])
+        if width <=? (if sign {bits} else {bits + 1}) and (sign or exact_range_meta.ptr[e] & uint8(1) not=? uint8(0)) {return}
+    }
+    let name=dt(t)
+    let help=if bits <? 32 {"compute it in `int32` (`int32(...)` around an operand)"} else {"bound its operands with a guard (`if x <? 1000`), or use a wrapping type such as `{name}<overflow='wrap'>`"}
+    gl_err(nodes.ptr[e].pos "this {name} result is not proven to stay within {name}, where a shader's integers wrap: {help}")
+}
+# +, -, *, negation and bitwise operations (and << by a plain count) of values a word holds: exact modulo 2^32
+sl_ring=(e:GlslWord):>bool=>$unsafe {
+    let k=nodes.ptr[e].kind
+    if k =? 'unary' {return cx_token_values.ptr[GlslWord(node_op(nodes.ptr[e].op_ext))] =? 'minus' and sl_ring(GlslWord(nodes.ptr[e].a))}
+    if k not=? 'binary' or int_policy(sl_type(ntype(e))) not=? 0 {return true}
+    let op=cx_token_values.ptr[GlslWord(node_op(nodes.ptr[e].op_ext))]
+    if op =? 'shl' {return sl_ring(GlslWord(nodes.ptr[e].a)) and sl_plain(GlslWord(nodes.ptr[e].b))}
+    (op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'amp' or op =? 'pipe' or op =? 'caret' or op =? 'kw_xor') and sl_ring(GlslWord(nodes.ptr[e].a)) and sl_ring(GlslWord(nodes.ptr[e].b))
 }
 # the words under a proven store: its arithmetic, down to its operands
 sl_prove=(e:GlslWord):>void=>$unsafe {
@@ -166,6 +212,7 @@ sl_range_of=(e:GlslWord):>array<int64>=>$unsafe {
     let unknown:array<int64>=[]
     let k=nodes.ptr[e].kind
     let t=sl_type(ntype(e))
+    if k =? 'int_lit' {return sl_i32_range(nodes.ptr[e].ival nodes.ptr[e].ival)}
     if t not=? T_MATH_INT {
         if types.ptr[t].kind not=? 'int_' {return unknown}
         let bits=GlslWord(types.ptr[t].bits)
@@ -174,7 +221,6 @@ sl_range_of=(e:GlslWord):>array<int64>=>$unsafe {
         # (a 64-bit word's arithmetic, which the shader computes in 32 bits: as an exact `int`'s)
         if k not=? 'binary' and k not=? 'unary' and k not=? 'conv' and k not=? 'int_lit' {return unknown}
     }
-    if k =? 'int_lit' {return sl_i32_range(nodes.ptr[e].ival nodes.ptr[e].ival)}
     if k =? 'conv' and types.ptr[sl_type(ntype(GlslWord(nodes.ptr[e].a)))].kind =? 'int_' {return sl_exact_range(GlslWord(nodes.ptr[e].a))}
     if k =? 'ident' {
         if nodes.ptr[e].aux not=? int32(1) {return unknown}
@@ -196,16 +242,19 @@ sl_range_of=(e:GlslWord):>array<int64>=>$unsafe {
         if last >=? 2147483647 {return unknown}
         return [a[0] max(a[1] last)]
     }
-    if k =? 'unary' and cx_token_values.ptr[GlslWord(node_op(nodes.ptr[e].op_ext))] =? 'minus' {
-        let a=sl_exact_range(GlslWord(nodes.ptr[e].a))
-        if a.length =? 0 {return unknown}
-        return sl_i32_range(-a[1] (-a[0]))
-    }
-    if k not=? 'binary' or nodes.ptr[e].aux not=? 0 {return unknown}
+    if k not=? 'unary' and (k not=? 'binary' or nodes.ptr[e].aux not=? 0) {return unknown}
+    sl_arith_range(e)
+}
+# the range of +, -, * or a negation from its operands' ranges, or [] outside an int32
+sl_arith_range=(e:GlslWord):>array<int64>=>$unsafe {
+    let unknown:array<int64>=[]
+    let k=nodes.ptr[e].kind
     let op=cx_token_values.ptr[GlslWord(node_op(nodes.ptr[e].op_ext))]
     let a=sl_exact_range(GlslWord(nodes.ptr[e].a))
+    if a.length =? 0 {return unknown}
+    if k =? 'unary' {return if op =? 'minus' {sl_i32_range(-a[1] (-a[0]))} else {unknown}}
     let b=sl_exact_range(GlslWord(nodes.ptr[e].b))
-    if a.length =? 0 or b.length =? 0 {return unknown}
+    if b.length =? 0 {return unknown}
     if op =? 'plus' {return sl_i32_range(a[0] + b[0] a[1] + b[1])}
     if op =? 'minus' {return sl_i32_range(a[0] - b[1] a[1] - b[0])}
     if op =? 'star' {

@@ -1,8 +1,10 @@
 $runtime_checks
 
 from p"ast.dewy" import (kid nkids nodes)
-from p"exact.dewy" import (exact_marks)
+from p"exact.dewy" import (exact_marks exact_rep_demands)
+from p"expression_types.dewy" import (ntype)
 from p"isolation_ops.dewy" import (isolation_children)
+from p"types.dewy" import (prune types)
 
 ExactWalkWord:type=int64<overflow='wrap'>
 let exact_marks_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
@@ -18,9 +20,15 @@ exact_reserve=(n:ExactWalkWord):>void=>{
     if n >=? exact_marks.length {exact_marks.resize(max(n + 1 exact_marks.length * 2 + 64))}
     exact_sync_marks()
 }
+# The functions n, a part of a GPU function, calls, added to work. Its integer arithmetic is
+# demanded of the facts, whose ranges say what a shader's 32-bit words hold (sl_word_check).
 exact_shader_calls=(n:ExactWalkWord @work:array<int64>):>void=>$unsafe {
     if n =? 0 {return}
     let k=nodes.ptr[n].kind
+    if (k =? 'binary' or k =? 'unary' or k =? 'conv') and types.ptr[prune(ntype(n))].kind =? 'int_' {
+        if n >=? exact_rep_demands.length {exact_rep_demands.resize(max(max(n + 1 nodes.length) exact_rep_demands.length * 2))}
+        exact_rep_demands.ptr[n]=true
+    }
     if k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {work.push(ExactWalkWord(nodes.ptr[n].sym))}
     let mask=isolation_children(k)
     if mask <? 0 {return}

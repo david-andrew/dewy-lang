@@ -1,9 +1,9 @@
 """GPU functions give the CPU's answers (tests/cases/gpu_answers) on Vulkan, OpenGL ES and the CPU
 fallback: a loop's end computed once, a place lent with `@` found once and before the call, a variable
 read before a call that changes it, shifts by the width or more, literals above int32.max, clamp and sign
-of NaN or with the bounds the wrong way round, and loops to their type's last value.
+of NaN or with the bounds the wrong way round, plain integers' arithmetic, and loops to their type's last value.
 
-The translators are compiler/glsl_ops.dewy, spirv_stmts.dewy, spirv_emit.dewy, glsl_stmts.dewy, glsl_emit.dewy,
+The ranges come from compiler/exact_cold_walk.dewy and exact_fact_transfer.dewy. The translators are compiler/glsl_ops.dewy, spirv_stmts.dewy, spirv_emit.dewy, glsl_stmts.dewy, glsl_emit.dewy,
 msl_stmts.dewy and msl_emit.dewy; Metal's text is only read here, since running it needs Apple hardware."""
 import re
 import shutil
@@ -47,6 +47,13 @@ REFUSED = {
     'compound': ("let s=S(a); s+=5; return int32(s)", 'saturating arithmetic'),
     'unsigned': ('return int32(min(U(a) U(b))%7)', 'not proven to fit in one'),
     'wrapped': ("if int64(U(uint8<overflow='wrap'>(a))-U(uint8<overflow='wrap'>(b))) <? 0 {return 1}", 'not proven to fit in one'),
+    'one more': ('if int32(a)+1 >? 5 {return 1}', 'not proven to stay within int32'),
+    'below zero': ('if uint32(U(a))-1 <? 5 {return 1}', 'not proven to stay within uint32'),
+    'product': ('let i=int32(a); if i*i*i >? 5000 {return 1}', 'not proven to stay within int32'),
+    'an index': ('let xs:array<int32 length=4>=[1 2 3 4]; let i=int32(a); if i >=? 0 and i <? 4 {return xs[i+1]}', 'cannot prove index is in bounds'),
+    'an index that wraps': ('let xs:array<int32 length=4>=[1 2 3 4]; let i=int32(a); if i+1 >=? 0 and i+1 <? 4 {return xs[i+1]}', 'not proven to stay within int32'),
+    'negated': ('if -int32(a) <? 5 {return 1}', 'not proven to stay within int32'),
+    'small': ('if uint8(int32(a) and 255)-100 <? 0 {return 1}', 'not proven to stay within uint8'),
     'narrow': ("return int32(int8<overflow='saturate'>(a))", 'saturating arithmetic'),
 }
 
@@ -83,7 +90,8 @@ main=()=>{{ {call} }}
 @pytest.mark.parametrize('name', REFUSED)
 def test_what_shader_words_cannot_answer_is_refused(compiler, tmp_path, name):  # noqa: F811
     """Shader words are 32 bits and wrap: a comparison with a larger number, an unsigned number in a
-    signed word, and saturating arithmetic gave other answers than the CPU."""
+    signed word, arithmetic that may leave its type, and saturating arithmetic gave other answers than the
+    CPU."""
     body, message = REFUSED[name]
     source = tmp_path / 'refused.dewy'
     source.write_text(f"""W:type=int32<overflow='wrap'>
