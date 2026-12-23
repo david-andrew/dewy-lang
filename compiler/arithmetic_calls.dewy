@@ -247,6 +247,14 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
             ensure_bundled_import("rational.dewy" "$dewy_rational" pos)
             let callee=bc_field(bc_ident("$dewy_rational" pos) "_fraction" pos)
             nodes[n] = Node(kind = 'call' pos = pos a = int32<overflow='wrap'>(callee))
+            # (arithmetic is exact whatever its operands' width: only a stored result needs to fit)
+            loop i in 0.. and operand in checked {
+                let k=nodes.ptr[operand].kind
+                let held=representation_type(prune(ntype(operand)))
+                if (k =? 'binary' or k =? 'unary' or k =? 'if_' or k =? 'match_' or k =? 'block') and types.ptr[held].kind =? 'int_' and held not=? T_MATH_INT and int_policy(held) =? 0 {
+                    checked[i]=coerce(operand T_MATH_INT)
+                }
+            }
             set_list(n checked)
             # (a nonzero divisor is the caller's obligation, as an integer
             # division's: the fraction's only failure)
