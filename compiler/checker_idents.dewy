@@ -11,7 +11,7 @@ from p"checker_literals.dewy" import (xl_expected xl_finish xl_finish_plain)
 from p"expr.dewy" import (last_checked callee_at no_narrow_at path_narrows)
 from p"exact.dewy" import (exact_measure_on)
 from p"checks_ident_hooks.dewy" import (ident_ide_ref ident_capture ident_const_view ident_decimal_const_global ident_decimal_const_local ident_ensure_global ident_quantity ident_early_use ident_decimal_use ident_path_alias ident_constant ident_function ident_type_value ident_bare_value ident_type_use ident_error ident_self_use)
-from p"check.dewy" import (assign_root ctxs cx fns global_read globals locals test_mode)
+from p"check.dewy" import (assign_root ctxs cx fns global_read globals locals statement_watch test_mode)
 from p"ide.dewy" import (ide_on)
 from p"ast.dewy" import (nodes)
 from p"types.dewy" import (types)
@@ -80,7 +80,7 @@ xj_local=(n:XJWord l00:XJWord views:bool):>XJWord=>$unsafe {
 # A bypass returns directly: an owner already published the result.
 CheckerIdentResult:type=[type:int64 bypass:bool]
 # A global read (frozen FK_INIT ordinal 4). Returns -1 for a bypassed quantity constant.
-xj_global=(n:XJWord g:XJWord expected:XJWord decimals:bool dec_consts:bool @bypass:bool):>XJWord=>$unsafe {
+xj_global=(n:XJWord g:XJWord expected:XJWord dec_consts:bool @bypass:bool):>XJWord=>$unsafe {
     let pos=nodes.ptr[n].pos
     if globals.ptr[g].state not=? 2 {ident_ensure_global(g pos)}
     let c=cx
@@ -120,13 +120,13 @@ xj_global=(n:XJWord g:XJWord expected:XJWord decimals:bool dec_consts:bool @bypa
         else if live_body_global_mod not=? gm {live_body_user_globals=1}
     }
     let t=XJWord(globals.ptr[g].type)
-    if decimals {ident_decimal_use(g)}
+    # (asked here: checking the global's own first value above may have entered the first one)
+    if statement_watch.decimal_globals >? 0 {ident_decimal_use(g)}
     if path_narrows >? 0 and n not=? no_narrow_at {t=ident_path_alias(n t)}
     t
 }
 # Frozen SK ordinals: local 1, global 2, functions 3, struct 4, enum 5, const 6, module 7,
-# type 8, builtin 9, alias 10, reflected 11. `flags`: 1 constant views exist, 2 decimal
-# globals exist, 4 local decimal constants exist, 8 any decimal constants exist.
+# type 8, builtin 9, alias 10, reflected 11. `flags`: 1 constant views exist, 4 local decimal constants exist, 8 any decimal constants exist.
 xj_ident_slow=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJWord):>CheckerIdentResult=>$unsafe {
     let is_callee=n =? callee_at
     if ide_on and kind not=? 3 {ident_ide_ref(n s)}
@@ -142,7 +142,7 @@ xj_ident_slow=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJ
     }
     else if kind =? 2 {
         let bypass=false
-        t=xj_global(n ref expected flags & 2 not=? 0 flags & 8 not=? 0 @bypass)
+        t=xj_global(n ref expected flags & 8 not=? 0 @bypass)
         if bypass {return [type=t bypass=true]}
     } else if kind =? 6 {return [type=ident_constant(n ref expected) bypass=true]}
     else if kind =? 3 {return [type=ident_function(n expected is_callee) bypass=true]}

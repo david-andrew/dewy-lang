@@ -33,12 +33,12 @@ from p"refine.dewy" import (refine_requests)
 from p"refinement_types.dewy" import (FactRequest)
 from p"time_grid_types.dewy" import (grid_family)
 from p"type_ops.dewy" import (get_struct_inst)
-from p"types.dewy" import (TF_LAID_OUT T_FLOAT fields is_float is_union prune struct_targ structs tkind type_eq types union_members)
+from p"types.dewy" import (TF_LAID_OUT T_FLOAT fields is_float is_union prune struct_targ structs targ tkind type_eq types union_members)
 from p"units.dewy" import (is_quantity quantity_base)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"unit_ops.dewy" import (base_dimension mk_quantity quantity_constant_scale quantity_dimension quantity_tag)
 from p"unit_rare.dewy" import (time_constant_duration time_core_type)
-from p"util.dewy" import (files intern name_of pos_file)
+from p"util.dewy" import (files intern name_of pos_file pos_in_lib)
 from p"source_warnings.dewy" import (warn)
 from p"source_queries.dewy" import (line_col)
 from p"node_store.dewy" import (node_list2 node_mod node_nlist2 node_op node_sval)
@@ -517,9 +517,12 @@ decimal_assign_begin=(s:DecimalWord):>DecimalWord=>$unsafe {
         }
         return saved
     }
-    if lk not=? 'ident' {return saved}
+    if lk =? 'ident' {decimal_name_target(lhs)}
+    saved
+}
+decimal_name_target=(lhs:DecimalWord):>void=>$unsafe {
     let sy=lookup(DecimalWord(nodes.ptr[lhs].name))
-    if sy =? 0 {return saved}
+    if sy =? 0 {return}
     decimal_target_at=nodes.ptr[lhs].pos
     if syms.ptr[sy].kind =? 'local' {
         let l=DecimalWord(syms.ptr[sy].ref)
@@ -530,7 +533,16 @@ decimal_assign_begin=(s:DecimalWord):>DecimalWord=>$unsafe {
         decimal_target=-1
         decimal_target_ref=-1 - DecimalWord(syms.ptr[sy].ref)
     }
-    saved
+}
+# (the same float written by an unpacking, `[total n] = [x 1]`, to the variable named lhs)
+decimal_float_unpacked=(lhs:DecimalWord from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
+    if nodes.ptr[lhs].kind not=? 'ident' or decimal_locals.length =? 0 and decimal_global_inits.length =? 0 {return false}
+    let saved=decimal_target
+    decimal_target=0
+    decimal_name_target(lhs)
+    let written=decimal_float_write(from_ to)
+    decimal_target=saved
+    written
 }
 # A float or Duration written to the binding: it takes that type from its declaration on. The body
 # check goes on (the caller leaves this write unconverted, and later code sees the new type), then
@@ -665,8 +677,10 @@ decimal_field_write=(from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
         }
     }
     # 2. Named record field (`Acc:type = [total = 0s]; let a = Acc[]; a.total += d`)
+    # (only while the functions that write such fields are checked first: later the functions already
+    # checked read the field as it was, and nothing checks them again)
     let sfpos=decimal_struct_fields.get("{si}:{fname}") ?? 0
-    if sfpos not=? 0 {
+    if sfpos not=? 0 and decimal_phase and decimal_inits_ready(prune(DecimalWord(structs.ptr[si].type))) {
         let next_t=if dur_t not=? 0 {dur_t} else if plain {T_FLOAT} else {mk_quantity(T_FLOAT quantity_dimension(target_t) 0 quantity_tag(target_t))}
         if dur_t not=? 0 {decimal_durations[sfpos]=dur_t}
         else {
@@ -681,15 +695,65 @@ decimal_field_write=(from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
             }
         }
         decimal_clear_struct_layouts(si)
-        if decimal_phase {
-            loop [kf _] in decimal_kept {
-                if kf not=? decimal_frame and fns.ptr[kf].state =? 2 and not decimal_nested_in_frame(kf) and not decimal_stale.contains(kf) {decimal_stale.push(kf)}
-            }
+        decimal_recheck_inits()
+        loop [kf _] in decimal_kept {
+            if kf not=? decimal_frame and fns.ptr[kf].state =? 2 and not decimal_nested_in_frame(kf) and not decimal_stale.contains(kf) {decimal_stale.push(kf)}
         }
         decimal_again=true
         return true
     }
     false
+}
+# (the unchecked first values of the program's globals, by declaration, while a record's field may
+# still become a float: one checked before then holds an exact number there)
+let decimal_struct_inits:dict<int64 int64>=dict<int64 int64>()
+# Whether a value of type t0 can hold one of type st, to a few levels.
+decimal_type_holds=(t0:DecimalWord st:DecimalWord depth:DecimalWord=0):>bool=>$unsafe {
+    let t=prune(t0)
+    if t =? st {return true}
+    if t <=? 0 or depth >? 6 {return depth >? 6}
+    let k=types.ptr[t].kind
+    if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'ptr' {return decimal_type_holds(DecimalWord(types.ptr[t].elem) st depth + 1)}
+    if k =? 'tuple' {
+        loop i in [0..DecimalWord(types.ptr[t].nargs)) {
+            if decimal_type_holds(targ(t i) st depth + 1) {return true}
+        }
+    }
+    if k =? 'struct_' or k =? 'enum_' {
+        let si=DecimalWord(types.ptr[t].st)
+        let base=DecimalWord(structs.ptr[si].fields)
+        loop i in [0..DecimalWord(structs.ptr[si].nfields)) {
+            if decimal_type_holds(DecimalWord(fields.ptr[base + i].type) st depth + 1) {return true}
+        }
+    }
+    false
+}
+# Whether the globals' first values checked so far can be checked again: not one being checked now,
+# nor an unpacked one that holds the record.
+decimal_inits_ready=(st:DecimalWord):>bool=>$unsafe {
+    loop [d _] in decimal_struct_inits {
+        if nodes.ptr[d].nlist >? 0 {
+            loop i in [0..nkids(d)) {
+                let g=DecimalWord(nodes.ptr[kid(d i)].sym)
+                if nodes.ptr[kid(d i)].kind =? 'ident' and g >? 0 and globals.ptr[g].state not=? 0 and decimal_type_holds(DecimalWord(globals.ptr[g].type) st) {return false}
+            }
+        }
+        else if globals.ptr[DecimalWord(nodes.ptr[d].sym)].state =? 1 {return false}
+    }
+    true
+}
+decimal_recheck_inits=():>void=>$unsafe {
+    let again:array<int64>=[]
+    loop [d init] in decimal_struct_inits {
+        let g=DecimalWord(nodes.ptr[d].sym)
+        if nodes.ptr[d].nlist >? 0 or globals.ptr[g].state not=? 2 {continue}
+        # (a constant's stays unchecked: each use checks a copy)
+        if not globals.ptr[g].is_const {nodes.ptr[d].b=int32(clone(init))}
+        clear_flag(d NF_CHECKED)
+        globals.ptr[g].state=0
+        again.push(g)
+    }
+    loop g in again {ensure_global(g nodes.ptr[DecimalWord(globals.ptr[g].decl)].pos)}
 }
 # Scoring an overload can ask whether an integer-list binding will fit. Only
 # the selected parameter commits a choice and schedules a fresh body check.
@@ -859,6 +923,22 @@ decimal_writers_first=():>void=>$unsafe {
         }
     }
     # (and top-level code writing one: a script's accumulator, before the functions that read it)
+    decimal_struct_inits=dict<int64 int64>()
+    if has_struct_fields {
+        loop m in modules {
+            if m.is_prelude {continue}
+            loop d in m.decls {
+                let dk=nodes.ptr[d].kind
+                if (dk not=? 'vardecl' and dk not=? 'const_') or nodes.ptr[d].b =? 0 or not dewy_at(nodes.ptr[d].pos) or pos_in_lib(nodes.ptr[d].pos) {continue}
+                let bk=nodes.ptr[DecimalWord(nodes.ptr[d].b)].kind
+                if bk =? 'int_lit' or bk =? 'float_lit' or bk =? 'str_lit' or bk =? 'bool_lit' {continue}
+                let g=DecimalWord(nodes.ptr[d].sym)
+                if nodes.ptr[d].nlist >? 0 or g >? 0 and globals.ptr[g].state =? 0 and DecimalWord(globals.ptr[g].decl) =? d {
+                    decimal_struct_inits[d]=clone(DecimalWord(nodes.ptr[d].b))
+                }
+            }
+        }
+    }
     let inits:array<int64>=[]
     loop mi in [0..modules.length) {
         if decimal_modules.has(mi) and decimal_writes(DecimalWord(fns.ptr[DecimalWord(modules[mi].init_fn)].body) names) {inits.push(DecimalWord(modules[mi].init_fn))}
@@ -881,6 +961,7 @@ decimal_writers_first=():>void=>$unsafe {
         else {check_fn_body(f)}
     }
     decimal_phase=false
+    decimal_struct_inits=dict<int64 int64>()
     decimal_kept=dict<int64 int64>()
     loop decimal_copies.length >? 0 {decimal_drop(decimal_copies.length - 1)}
 }
@@ -904,20 +985,27 @@ decimal_input_globals=(m:DecimalWord stmts:array<int64>):>void=>$unsafe {
         }
     }
 }
+decimal_target_named=(lhs:DecimalWord names:dict<int64 bool>):>bool=>$unsafe {
+    if lhs =? 0 {return false}
+    if nodes.ptr[lhs].kind =? 'ident' {return names.has(DecimalWord(nodes.ptr[lhs].name))}
+    if nodes.ptr[lhs].kind =? 'tuple' {
+        loop i in [0..nkids(lhs)) {
+            if decimal_target_named(kid(lhs i) names) {return true}
+        }
+    }
+    if nodes.ptr[lhs].kind =? 'field' {
+        if decimal_field_names.length >? 0 and decimal_field_names.has(DecimalWord(nodes.ptr[lhs].name)) {return true}
+        let cur=DecimalWord(nodes.ptr[lhs].a)
+        loop cur not=? 0 and nodes.ptr[cur].kind =? 'field' {cur=DecimalWord(nodes.ptr[cur].a)}
+        if cur not=? 0 and nodes.ptr[cur].kind =? 'ident' and names.has(DecimalWord(nodes.ptr[cur].name)) {return true}
+    }
+    false
+}
 decimal_writes=(n:DecimalWord names:dict<int64 bool>):>bool=>$unsafe {
     if n =? 0 {return false}
     let k=nodes.ptr[n].kind
     if k =? 'assign' {
-        let lhs=DecimalWord(nodes.ptr[n].a)
-        if lhs not=? 0 {
-            if nodes.ptr[lhs].kind =? 'ident' and names.has(DecimalWord(nodes.ptr[lhs].name)) {return true}
-            if nodes.ptr[lhs].kind =? 'field' {
-                if decimal_field_names.length >? 0 and decimal_field_names.has(DecimalWord(nodes.ptr[lhs].name)) {return true}
-                let cur=DecimalWord(nodes.ptr[lhs].a)
-                loop cur not=? 0 and nodes.ptr[cur].kind =? 'field' {cur=DecimalWord(nodes.ptr[cur].a)}
-                if cur not=? 0 and nodes.ptr[cur].kind =? 'ident' and names.has(DecimalWord(nodes.ptr[cur].name)) {return true}
-            }
-        }
+        if decimal_target_named(DecimalWord(nodes.ptr[n].a) names) {return true}
     }
     if k =? 'ident' {return list_global_names.length >? 0 and list_global_names.has(DecimalWord(nodes.ptr[n].name)) and names.has(DecimalWord(nodes.ptr[n].name))}
     if k =? 'int_lit' or k =? 'float_lit' or k =? 'str_lit' {return false}
@@ -990,6 +1078,17 @@ decimal_root_ident=(n:DecimalWord):>DecimalWord=>$unsafe {
     }
     0
 }
+# (an assignment's target, or each of an unpacking's: `[a b] = [b a]`)
+decimal_collect_targets=(lhs:DecimalWord @written:dict<int64 bool>):>void=>$unsafe {
+    if lhs =? 0 {return}
+    if nodes.ptr[lhs].kind =? 'tuple' {
+        loop i in [0..nkids(lhs)) {decimal_collect_targets(kid(lhs i) @written)}
+        return
+    }
+    let r=decimal_root_ident(lhs)
+    if r not=? 0 {written[r]=true}
+    if nodes.ptr[lhs].kind =? 'field' {written[DecimalWord(nodes.ptr[lhs].name)]=true}
+}
 decimal_collect_writes=(n:DecimalWord @written:dict<int64 bool>):>void=>$unsafe {
     if n =? 0 {return}
     let k=nodes.ptr[n].kind
@@ -1003,12 +1102,7 @@ decimal_collect_writes=(n:DecimalWord @written:dict<int64 bool>):>void=>$unsafe 
         else if nodes.ptr[n].name not=? 0 {written[DecimalWord(nodes.ptr[n].name)]=true}
     }
     if k =? 'assign' {
-        let lhs=DecimalWord(nodes.ptr[n].a)
-        if lhs not=? 0 {
-            let r=decimal_root_ident(lhs)
-            if r not=? 0 {written[r]=true}
-            if nodes.ptr[lhs].kind =? 'field' {written[DecimalWord(nodes.ptr[lhs].name)]=true}
-        }
+        decimal_collect_targets(DecimalWord(nodes.ptr[n].a) @written)
     }
     else if k =? 'addr' {
         let inner=DecimalWord(nodes.ptr[n].a)
