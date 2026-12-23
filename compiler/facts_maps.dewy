@@ -2872,25 +2872,30 @@ fact_array_literal_within=(lit:MapWord own:dict<int64 bool>):>bool=>$unsafe {
         if has_flag(el NF_SPREAD) {return false}
         el=fact_same_operand(el)
         if el <=? 0 {return false}
-        let encoded:MapWord=0
-        if nodes.ptr[el].kind =? 'str_lit' and nkids(el) =? 0 {encoded=MapWord(node_sval(nodes.ptr[el].op_ext)) * 2}
-        else if nodes.ptr[el].kind =? 'int_lit' {encoded=MapWord(nodes.ptr[el].ival) * 2 + 1}
-        else {return false}
-        if not own.has(encoded) {return false}
+        let [known key]=fact_literal_key(el)
+        if not known or not own.has(key) {return false}
     }
     true
 }
-# A dictionary literal's keys when each is a string or integer literal (a string by its
-# interned id times two, an integer by itself times two plus one), else none. O(entries).
+# A string or integer literal as one word: a string by its interned id times two, an integer
+# by itself times two plus one. An integer whose double leaves the word has none. O(1).
+fact_literal_key=(k:MapWord):>[bool int64]=>$unsafe {
+    if nodes.ptr[k].kind =? 'str_lit' and nkids(k) =? 0 {return [true MapWord(node_sval(nodes.ptr[k].op_ext)) * 2]}
+    let v=nodes.ptr[k].ival
+    if nodes.ptr[k].kind not=? 'int_lit' or has_flag(k NF_U64) or v <? -(1 << 61) or v >? 1 << 61 {return [false 0]}
+    [true MapWord(v) * 2 + 1]
+}
+# A dictionary literal's keys when each is a string or integer literal (fact_literal_key),
+# else none. O(entries).
 fact_map_literal_keys=(lit:MapWord):>dict<int64 bool>=>$unsafe {
     let out=dict<int64 bool>()
     if lit <=? 0 or lit >=? nodes.length or nodes.ptr[lit].kind not=? 'map_lit' or nkids(lit) =? 0 {return out}
     loop i in [0..nkids(lit)) {
         let k=fact_same_operand(MapWord(nodes.ptr[kid(lit i)].a))
         if k <=? 0 {return dict<int64 bool>()}
-        if nodes.ptr[k].kind =? 'str_lit' and nkids(k) =? 0 {out[MapWord(node_sval(nodes.ptr[k].op_ext)) * 2]=true}
-        else if nodes.ptr[k].kind =? 'int_lit' {out[MapWord(nodes.ptr[k].ival) * 2 + 1]=true}
-        else {return dict<int64 bool>()}
+        let [known key]=fact_literal_key(k)
+        if not known {return dict<int64 bool>()}
+        out[key]=true
     }
     out
 }
