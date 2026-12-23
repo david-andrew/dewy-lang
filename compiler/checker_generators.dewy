@@ -12,6 +12,7 @@ from p"checker_resolve.dewy" import (ct_resolve_family)
 from p"checker_scope_symbols.dewy" import (new_local scope_mark scope_reset cx_sync)
 from p"checker_state.dewy" import (FnCtx live_body_global_mod live_body_indexes live_body_user_globals local_outer psite_begin psite_end psite_move psite_note)
 from p"checker_tree_queries.dewy" import (place_root)
+from p"checker_types.dewy" import TK
 from p"checker_values.dewy" import (values_parts)
 from p"checked_expression_nodes.dewy" import (capture_value mk_ident_local type_node_of)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt)
@@ -84,7 +85,10 @@ gen_in_lazy=():>bool=>{
     gen_frames.length >? 0 and cx >=? 0 and fns[GenWord(ctxs[cx].inst)].kind =? FK_GENERATOR
 }
 
-# Whether type t is or contains TK.generator (cached per type ID, O(1) amortized).
+# Whether type t is or contains TK.generator. gen_type_has_cache holds 3 for yes, 2 for no and,
+# while a search runs, 1 for a type it visited: each once, and without a generator among
+# them all are a no. With one, those not on the way to it stay unknown (0).
+let gen_type_searched:array<GenWord>=[]
 gen_type_contains=(t0:GenWord):>bool=>$unsafe {
     if types.length <? gen_last_types_len {gen_type_has_cache.clear()}
     gen_last_types_len=types.length
@@ -96,38 +100,43 @@ gen_type_contains=(t0:GenWord):>bool=>$unsafe {
     } else {
         gen_type_has_cache.resize(max(t + 1 types.length) + 64)
     }
-    # Mark in-progress (1) to break recursive struct/enum cycles safely.
+    let first=gen_type_searched.length =? 0
+    gen_type_searched.push(t)
     gen_type_has_cache.ptr[t]=uint8(1)
-    let k=types.ptr[t].kind
-    let has=k =? 'generator'
-    if not has {
-        if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'box' or k =? 'secret' or k =? 'refined' or k =? 'quantity' {
-            has=gen_type_contains(GenWord(types.ptr[t].elem))
-        } else if k =? 'tuple' {
-            loop i in [0..GenWord(types.ptr[t].nargs)) {
-                if gen_type_contains(targ(t i)) {has=true; break}
-            }
-        } else if k =? 'struct_' {
-            let si=GenWord(types.ptr[t].st)
-            loop i in [0..GenWord(structs.ptr[si].nfields)) {
-                let ft=GenWord(fields.ptr[GenWord(structs.ptr[si].fields) + i].type)
-                if gen_type_contains(ft) {has=true; break}
-            }
-        } else if k =? 'enum_' {
-            let si=GenWord(types.ptr[t].st)
-            loop v in [0..GenWord(structs.ptr[si].nvariants)) {
-                let vi=GenWord(structs.ptr[si].variants) + v
-                loop i in [0..GenWord(variants.ptr[vi].nfields)) {
-                    let ft=GenWord(fields.ptr[GenWord(variants.ptr[vi].fields) + i].type)
-                    if gen_type_contains(ft) {has=true; break}
-                }
-                if has {break}
+    let has=gen_type_reaches(t types.ptr[t].kind)
+    if has {gen_type_has_cache.ptr[t]=uint8(3)}
+    if first {
+        loop v in gen_type_searched {
+            if gen_type_has_cache.ptr[v] =? uint8(1) {gen_type_has_cache.ptr[v]=if has {uint8(0)} else {uint8(2)}}
+        }
+        gen_type_searched.clear()
+    }
+    has
+}
+gen_type_reaches=(t:GenWord k:TK):>bool=>$unsafe {
+    if k =? 'generator' {return true}
+    if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'box' or k =? 'secret' or k =? 'refined' or k =? 'quantity' {
+        return gen_type_contains(GenWord(types.ptr[t].elem))
+    }
+    if k =? 'tuple' {
+        loop i in [0..GenWord(types.ptr[t].nargs)) {
+            if gen_type_contains(targ(t i)) {return true}
+        }
+    } else if k =? 'struct_' {
+        let si=GenWord(types.ptr[t].st)
+        loop i in [0..GenWord(structs.ptr[si].nfields)) {
+            if gen_type_contains(GenWord(fields.ptr[GenWord(structs.ptr[si].fields) + i].type)) {return true}
+        }
+    } else if k =? 'enum_' {
+        let si=GenWord(types.ptr[t].st)
+        loop v in [0..GenWord(structs.ptr[si].nvariants)) {
+            let vi=GenWord(structs.ptr[si].variants) + v
+            loop i in [0..GenWord(variants.ptr[vi].nfields)) {
+                if gen_type_contains(GenWord(fields.ptr[GenWord(variants.ptr[vi].fields) + i].type)) {return true}
             }
         }
     }
-    if t >=? gen_type_has_cache.length {gen_type_has_cache.resize(max(t + 1 types.length) + 64)}
-    gen_type_has_cache.ptr[t]=if has {uint8(3)} else {uint8(2)}
-    has
+    false
 }
 
 # Scan a defer body inside a lazy generator to reject fallible/escaping constructs.
