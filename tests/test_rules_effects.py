@@ -209,3 +209,55 @@ def test_lent_element_gone_when_the_call_returns(compiler, tmp_path):
         assert built.returncode == 0, built.stderr
         ran = subprocess.run([str(tmp_path / 'gone')], capture_output=True, text=True, timeout=patience(30))
         assert ran.returncode == 101 and 'index 0 out of bounds' in ran.stderr, ran
+
+
+# `loop @x in xs` reads xs's length once, so nothing the body runs may resize or replace xs: a
+# yield (whoever pulls runs there), a function that changes the global an `@` parameter names,
+# and one that replaces the array inside an element of the global (both ran, and then stopped
+# at an index the compiler had called proven).
+MUTABLE_LOOP = '''
+Row:type = [xs:array<int64> n:int64]
+let gs:array<int64> = [1 2 3]
+let rows:array<Row> = [[[1 2 3] 0]]
+let one:Row = [[1 2 3] 0]
+T = type of [id:int64
+  $__drop__ = ():>void => { one = Row[[] 0] }
+]
+let seen:int64 = 0
+clear = ():>void => { gs.clear() }
+shorten = ():>void => { if rows.length >? 0 { rows[0].xs = [] } }
+swap = ():>void => { if rows.length >? 0 { rows[0] = Row[[] 0] } }
+part = ():>void => { one.xs = [] }
+quiet = ():>void => { loop @y in gs { y += 1 }; one.n += 1; if rows.length >? 0 { rows[0].n = 7 }; seen += 1 }
+BODY
+main = () => {
+    MAIN
+}
+'''
+
+
+@pytest.mark.parametrize('body,main', [
+    ('g = ():>generator<int64> => lazy { loop @x in gs { x = 1\n x\n x = 2 } }', 'loop v in g() { clear() }'),
+    ('g = ():>generator<int64> => lazy { loop i in 0.. and @x in gs { x = 2\n x\n x = 3 } }', 'loop v in g() { clear() }'),
+    ('g = ():>generator<int64> => lazy { loop @r in rows { loop @x in r.xs { x = 1\n x\n x = 2 } } }', 'loop v in g() { shorten() }'),
+    ('f = (@a:array<int64>):>void => {\n loop @x in a { clear(); x = 2 }\n return\n}', 'f(@gs)'),
+    ('f = (@a:Row):>void => {\n loop @x in a.xs { part(); x = 2 }\n return\n}', 'f(@one)'),
+    ('f = (@a:Row):>void => {\n loop @x in a.xs { {let t = T[1]}; x = 2 }\n return\n}', 'f(@one); clear()'),
+    ('', 'loop @r in rows { loop @x in r.xs { shorten(); x = 2 } }'),
+    ('', 'loop @r in rows { loop @x in r.xs { swap(); x = 2 } }'),
+])
+def test_mutable_loop_over_what_the_body_may_resize(compiler, tmp_path, body, main):
+    built = build(compiler, tmp_path, 'mutable', MUTABLE_LOOP.replace('BODY', body).replace('MAIN', main))
+    assert built.returncode != 0 and ('which the loop cannot have' in built.stderr or 'cannot prove index is in bounds' in built.stderr), built.stderr
+
+
+@pytest.mark.parametrize('body,main,expected', [
+    ('', 'loop @x in gs { quiet(); x = 2 }; printl(gs)', '[4 3 2]'),
+    ('', 'loop @x in one.xs { quiet(); x = one.n }; printl(one.xs)', '[1 2 3]'),
+    ('', 'loop @r in rows { shorten(); r.n += 1 }; printl("{rows.length} {rows}")', '1 [[xs=[] n=1]]'),
+    ('g = ():>generator<int64> => lazy { let own = gs; loop @x in own { x += 1\n x } }', 'loop v in g() { clear(); printl(v) }', '2 3 4'),
+    ('let names:array<string> = ["a" "b"]\ng = ():>generator<int64> => lazy { loop @x in names { x = "c"\n 1\n x = "d" } }', 'loop v in g() { clear() }; printl(names)', '["d" "d"]'),
+])
+def test_mutable_loop_nothing_resizes(compiler, tmp_path, body, main, expected):
+    source = MUTABLE_LOOP.replace('BODY', body).replace('MAIN', main)
+    assert outputs(compiler, tmp_path, 'quiet', source) == [expected.split()] * 3

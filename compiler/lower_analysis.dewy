@@ -3,7 +3,7 @@ from p"expression_types.dewy" import (ntype)
 
 from p"lower_primitives.dewy" import (inst_mutmask)
 from p"lower_storage.dewy" import (boxed_field_of is_shared)
-from p"lower.dewy" import (FW_NEAR FnWrites LF_ELEMENTVIEW fr_direct fr_total fw_direct fw_named fw_near fw_total fw_values fw_values_known held_views lower_epoch lpath_ids lpath_parents mwr_direct opt_release pw_box pw_depth pw_heap pw_member)
+from p"lower.dewy" import (FW_NEAR FnWrites LF_ELEMENTVIEW fr_any fr_any_known fr_direct fr_total fw_direct fw_named fw_near fw_total fw_values fw_values_known held_views lower_epoch lpath_ids lpath_parents mwr_direct opt_release pw_box pw_depth pw_heap pw_member)
 from p"expr.dewy" import (IN)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"check.dewy" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_VALUEITER LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM LF_VALUECAP fns globals lib_dir locals)
@@ -1308,6 +1308,8 @@ fw_scan=(root0:LAWord @w:FnWrites):>void=>$unsafe {
         n=LAWord(stk[sp])
     }
 }
+# The globals f and what it calls may resize or replace an array of: twice the global's id, plus
+# one when the array is inside an element (`g[i].xs = []` leaves g's own elements where they are).
 fn_resizes=(f:LAWord):>array<int64>=>$unsafe {
     let cached_r=fr_total.get(f)
     if cached_r not=? none {return cached_r}
@@ -1334,9 +1336,53 @@ fn_resizes_direct=(f:LAWord):>array<int64>=>$unsafe {
     fr_direct[f] = out;
     return out
 }
-fr_root=(n:LAWord @out:array<int64>):>void=>$unsafe {
+fr_root=(n:LAWord assigned:bool @out:array<int64>):>void=>$unsafe {
     let r=write_root(n)
-    if r not=? 0 and nodes.ptr[r].aux =? int32(2) and not out.contains(LAWord(nodes.ptr[r].sym)) {out.push(LAWord(nodes.ptr[r].sym));}
+    if r =? 0 or nodes.ptr[r].aux not=? int32(2) or assigned and not fr_has_array(ntype(n) 0) {return}
+    let code=LAWord(nodes.ptr[r].sym) * 2 + (if fr_in_element(n) {1} else {0})
+    if not out.contains(code) {out.push(code)}
+}
+# Whether the place n is reached through an array's element. O(length of the place).
+fr_in_element=(n0:LAWord):>bool=>$unsafe {
+    let n=n0
+    loop n >? 0 {
+        let k=nodes.ptr[n].kind
+        if k =? 'index' {return true}
+        if k =? 'ident' {n=if nodes.ptr[n].aux =? int32(1) and LAWord(locals.ptr[LAWord(nodes.ptr[n].sym)].flags) & LF_ALIAS not=? 0 {LAWord(locals.ptr[LAWord(nodes.ptr[n].sym)].alias)} else {0}}
+        else if k =? 'field' or k =? 'unwrap' or k =? 'narrow' or k =? 'conv' {n=LAWord(nodes.ptr[n].a)}
+        else {return false}
+    }
+    false
+}
+# Whether replacing a value of type t0 may replace an array in it. O(its fields).
+fr_has_array=(t0:LAWord depth:LAWord):>bool=>$unsafe {
+    let t=la_unwrap_type(t0)
+    if t <=? 0 or depth >=? 6 {return true}
+    let k=types.ptr[t].kind
+    if k =? 'void_' or k =? 'bool_' or k =? 'int_' or k =? 'float_' or k =? 'str_' or k =? 'null_' or k =? 'ptr' or k =? 'range' or k =? 'none_lit' or k =? 'dimension' {return false}
+    if k =? 'fixed' or k =? 'opt' or k =? 'vec' {return fr_has_array(LAWord(types.ptr[t].elem) depth + 1)}
+    if k not=? 'struct_' {return true}
+    let si=LAWord(types.ptr[t].st)
+    if si <? 0 or si >=? structs.length or structs.ptr[si].soa_ or structs.ptr[si].nvariants >? 0 or structs.ptr[si].fields <=? 0 {return true}
+    let f0=LAWord(structs.ptr[si].fields)
+    loop i in [0..LAWord(structs.ptr[si].nfields)) {
+        if fr_has_array(LAWord(fields.ptr[f0 + i].type) depth + 1) {return true}
+    }
+    false
+}
+# Every global some function's own statements may resize: what may run at a generator's yield,
+# where whoever pulls from it runs. O(functions) once.
+fr_anywhere=():>array<int64>=>$unsafe {
+    if fr_any_known {return fr_any}
+    let out:array<int64>=[]
+    loop f in [1..fns.length) {
+        loop x in fn_resizes_direct(f) {
+            if not out.contains(x) {out.push(x)}
+        }
+    }
+    fr_any=out
+    fr_any_known=true
+    return out
 }
 fr_scan=(n:LAWord @out:array<int64>):>void=>$unsafe {
     if n <=? 0 {return}
@@ -1354,23 +1400,19 @@ fr_scan=(n:LAWord @out:array<int64>):>void=>$unsafe {
     let n2=if oe =? uint32(0) {0} else {LAWord(node_nlist2(oe))}
     let l2=if n2 >? 0 {LAWord(node_list2(oe))} else {0}
     if k =? 'assign' {
-        # (a whole value replaced, not an element's field: g.enemies = [], g = Game())
-        let u=a
-        loop nodes.ptr[u].kind =? 'field' {
-            u=LAWord(nodes.ptr[u].a)
-        }
-        if nodes.ptr[u].kind =? 'ident' {fr_root(a @out);}
+        # (a value with an array in it replaced: g.enemies = [], g = Game())
+        fr_root(a true @out)
     }
     else if k =? 'intrinsic' and n1 >? 0 {
         let id=aux0 as int64
-        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.resize or id =? IN.truncate or id =? IN.extend {fr_root(LAWord(lists.ptr[l1]) @out);}
+        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.resize or id =? IN.truncate or id =? IN.extend {fr_root(LAWord(lists.ptr[l1]) false @out)}
     }
     else if k =? 'call' {
         let mm=checked_call_mutmask(n)
         if mm not=? 0 {
             let lim1=if n1 <? 64 {n1} else {64}
             loop i in [0..lim1) {
-                if mm & (LAWord(1) << (LAWord(i) & 63)) not=? 0 {fr_root(LAWord(lists.ptr[l1 + i]) @out);}
+                if mm & (LAWord(1) << (LAWord(i) & 63)) not=? 0 {fr_root(LAWord(lists.ptr[l1 + i]) true @out)}
             }
         }
     }
@@ -1395,25 +1437,43 @@ fr_scan=(n:LAWord @out:array<int64>):>void=>$unsafe {
         }
     }
 }
-lm_resizing_call=(n:LAWord g:LAWord):>LAWord=>$unsafe {
+# Whether one of these resizes (fn_resizes) may be of the array at a place in r, or of one it is
+# in: r is a global, or an `@` parameter, which may be any global of its type.
+lm_resizes_reach=(resizes:array<int64> r:LAWord in_element:bool):>bool=>$unsafe {
+    let glob=nodes.ptr[r].aux =? int32(2)
+    loop code in resizes {
+        let g=code >> 1
+        if glob {
+            if g =? LAWord(nodes.ptr[r].sym) and (in_element or code =? g * 2) {return true}
+        }
+        else {
+            let one:array<int64>=[g]
+            if param_may_alias(one nodes.ptr[r].pos) and la_writes_may_alias(one r) {return true}
+        }
+    }
+    false
+}
+# The first node under n that runs code which may resize the array at a place in r, or 0.
+lm_resizing_call=(n:LAWord r:LAWord in_element:bool):>LAWord=>$unsafe {
     if n <=? 0 {return 0}
     loop called in unnamed_calls(n) {
-        if called <? 0 or fn_resizes(called).contains(g) {return n}
+        if called <? 0 or lm_resizes_reach(fn_resizes(called) r in_element) {return n}
     }
     let k=nodes.ptr[n].kind
     if k =? 'lambda' or k =? 'lazy_' {return 0}
-    if k =? 'call' and LAWord(nodes.ptr[n].aux) =? 0 and nodes.ptr[n].sym >? 0 and fn_resizes(LAWord(nodes.ptr[n].sym)).contains(g) {return n}
-    let r=lm_resizing_call(LAWord(nodes.ptr[n].a) g)
-    if r =? 0 {r=lm_resizing_call(LAWord(nodes.ptr[n].b) g)}
-    if r =? 0 {r=lm_resizing_call(kid_c(n) g)}
-    if r =? 0 {r=lm_resizing_call(kid_d(n) g)}
+    if k =? 'yield_' and lm_resizes_reach(fr_anywhere() r in_element) {return n}
+    if k =? 'call' and LAWord(nodes.ptr[n].aux) =? 0 and nodes.ptr[n].sym >? 0 and lm_resizes_reach(fn_resizes(LAWord(nodes.ptr[n].sym)) r in_element) {return n}
+    let found=lm_resizing_call(LAWord(nodes.ptr[n].a) r in_element)
+    if found =? 0 {found=lm_resizing_call(LAWord(nodes.ptr[n].b) r in_element)}
+    if found =? 0 {found=lm_resizing_call(kid_c(n) r in_element)}
+    if found =? 0 {found=lm_resizing_call(kid_d(n) r in_element)}
     loop i in [0..nkids(n)) {
-        if r =? 0 {r=lm_resizing_call(kid(n i) g)}
+        if found =? 0 {found=lm_resizing_call(kid(n i) r in_element)}
     }
     loop i in [0..nkids2(n)) {
-        if r =? 0 {r=lm_resizing_call(kid2(n i) g)}
+        if found =? 0 {found=lm_resizing_call(kid2(n i) r in_element)}
     }
-    return r
+    return found
 }
 let lpath_root_gen:array<int32>=[]
 let lpath_root_val:array<int32>=[]

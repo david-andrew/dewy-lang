@@ -79,12 +79,12 @@ MAIN = r'''main = ():
     leaf = la_fn(write); caller = la_fn(la_call(leaf))
     w = fn_writes(caller)
     assert(not w.all and w.globals == [gi] and w.mentions.contains(gi) and w.mentions.contains(hi))
-    assert(fn_writes_named(caller).globals == [gi] and fn_resizes(caller) == [gi])
-    assert(fn_writes(caller).globals == [gi] and fn_resizes(caller) == [gi])
+    assert(fn_writes_named(caller).globals == [gi] and fn_resizes(caller) == [gi * 2])
+    assert(fn_writes(caller).globals == [gi] and fn_resizes(caller) == [gi * 2])
     call = la_call(caller)
     assert(has_call(call) and may_write_root(call, g) and not calls_leave(call, g, false))
     assert(calls_leave(call, h, false) and not calls_leave(call, h, true))
-    assert(lm_resizing_call(call, gi) == call and lm_resizing_call(call, hi) == 0)
+    assert(lm_resizing_call(call, g, false) == call and lm_resizing_call(call, h, false) == 0)
     assert(copy_through(at, 0) and not copy_through(local, caller))
     assert(borrow_may_change(at, [], 0, 0) and not borrow_may_change(local, [], 0, caller))
     # Nested function bodies are excluded; unknown calls fail closed.
@@ -97,12 +97,12 @@ MAIN = r'''main = ():
     # Named cycles terminate and include writes and resizes beyond a back edge.
     back = la_call(caller)
     fns[leaf].body = i32(la_node(.block, 0, 0, [back, write])); la_clear()
-    assert(fn_writes(caller).globals == [gi] and fn_resizes(caller) == [gi])
+    assert(fn_writes(caller).globals == [gi] and fn_resizes(caller) == [gi * 2])
     # Mutation intrinsics contribute to the same summaries.
     push = la_node(.intrinsic, 0, 0, [g, one]); nodes[push].aux = i32(int(IN.push))
     nodes[push].pos = 124
     assert(may_write_root(push, g) and lm_change_at(push, key) == 124)
-    assert(fn_resizes(la_fn(push)) == [gi])
+    assert(fn_resizes(la_fn(push)) == [gi * 2])
     print("ok")
 '''
 
