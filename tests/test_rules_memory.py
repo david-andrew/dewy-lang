@@ -988,6 +988,22 @@ main = () => {
 }
 '''
 
+# `within` gives back what its task group used (lib/std/tasks.jo).
+PROGRAMS += r'''
+### within-leaves-nothing = 0
+from p"@lib/core/rt.jo" import alloc_count
+slow = (s:string):>string|Canceled => {sleep(20ms) or_throw "s{s}"}
+quick = (s:string):>string|Canceled => "f{s}"
+main = () => {
+    let k:int64 = 1
+    within(1ms @slow("a{k}"));
+    let before = alloc_count()
+    within(1ms @slow("a{k}"));
+    within(1s @quick("a{k}"));
+    printl("{alloc_count() - before}")
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
