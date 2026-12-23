@@ -1169,14 +1169,16 @@ copy_live_bits=(n:CopyWord @live:CopyU64):>void=>$unsafe {
     }
     # (the right of `and`, `or` and `??` may not run, so what it writes or leaves by is not certain)
     if k =? 'and_' or k =? 'or_' or k =? 'coalesce' {
+        let ca=CopyWord(nd[0].a)
         let right=live
         copy_live_bits(CopyWord(nd[0].b) @right)
         live |= right
-        copy_live_bits(CopyWord(nd[0].a) @live)
+        copy_live_bits(ca @live)
         return
     }
     # (one arm runs; each pattern is tested before the bodies below it)
     if k =? 'match_' {
+        let ca=CopyWord(nd[0].a)
         let after=live
         let i=nkids(n) - 1
         loop i >=? 0 {
@@ -1185,11 +1187,15 @@ copy_live_bits=(n:CopyWord @live:CopyU64):>void=>$unsafe {
             live |= entered
             i -= 1
         }
-        copy_live_bits(CopyWord(nd[0].a) @live)
+        copy_live_bits(ca @live)
         return
     }
-    let held=copy_held_operand(n)
-    if held >? 0 {copy_mentions_bits(held @live)}
+    if k =? 'index' or k =? 'binary' or k =? 'intrinsic' or k =? 'assign' {
+        let held=copy_held_operand(n)
+        if held >? 0 {copy_mentions_bits(held @live)}
+        # (laying out the operand's type may have added nodes)
+        nd=nodes.ptr + n
+    }
     if k =? 'call' {
         let nk=CopyWord(nd[0].nlist)
         let lbase=CopyWord(nd[0].list)
