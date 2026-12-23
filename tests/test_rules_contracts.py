@@ -49,6 +49,29 @@ main = () => { let s = S[[1]]  printl(s.at()) }
 '''
 ACCEPTED['default_method'] = REJECTED['default_method'].replace('= 5)', '= 0)'), '1\n'
 
+# A narrowed optional field's compound update, or a store through a place naming it, wrote the
+# payload without the check on its sibling.
+SCORE = '''Reading:type = [top:int64 score:int64<(<=? top)> | none]
+pick = (r:Reading):>int64 => {
+    if r.top <? 3 and r.score isnt? none and r.score >=? 0 {return [5 6 7][r.score]}
+    0
+}
+main = () => {
+    let r = Reading[2 1]
+    if r.score isnt? none {%s}
+    printl(pick(r))
+}
+'''
+for name, bad, good in (
+    ('compound', 'r.score += 8', 'r.score += 1'),
+    ('place', 'let p = @r.score  p = 8', 'let p = @r.score  p = 2'),
+    ('place_compound', 'let p = @r.score  p += 8', 'let p = @r.score  p += 1'),
+    ('second', 'r.score += 1  r.score += 1', 'r.score -= 1  r.score += 2'),
+):
+    REJECTED[f'narrowed_field_{name}'] = SCORE % bad
+    ACCEPTED[f'narrowed_field_{name}'] = SCORE % good, '7\n'
+
+
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):

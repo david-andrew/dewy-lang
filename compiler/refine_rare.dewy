@@ -1259,14 +1259,27 @@ ref_payload_field=(place:RefineRareWord):>RefineRareWord=>$unsafe {
     if types.ptr[st].kind not=? 'opt' or types.ptr[prune(RefineRareWord(types.ptr[st].elem))].kind not=? 'refined' {return 0}
     e
 }
+# The field an unwrapped place reads through its narrowings and aliases, else 0. O(links).
+ref_present_field=(place:RefineRareWord):>RefineRareWord=>$unsafe {
+    let e=place
+    loop nodes.ptr[e].kind =? 'unwrap' {e=RefineRareWord(ref_place_alias(int64(nodes.ptr[e].a)))}
+    if nodes.ptr[e].kind =? 'field' {e} else {0}
+}
 ref_field_store=(statement:int64 target:int64):>int64=>$unsafe {
     let a=RefineRareWord(nodes.ptr[statement].a)
     let ak=nodes.ptr[a].kind
     if ak =? 'ident' and (nodes.ptr[a].aux not=? int32(1) or (RefineRareWord(locals.ptr[RefineRareWord(nodes.ptr[a].sym)].flags) & LF_ALIAS) =? 0) {
         return 0
     }
-    if ak not=? 'field' and ak not=? 'ident' and not ref_self_active {return 0}
+    if ak not=? 'field' and ak not=? 'ident' and ak not=? 'unwrap' and not ref_self_active {return 0}
     let lhs=if ak =? 'ident' {ref_place_alias(a)} else {a}
+    # (an optional field narrowed to present, `r.high += 8`, `let p = @r.high`: the payload
+    # is read through the narrowed place, and stored as any value of the field is)
+    let present=nodes.ptr[lhs].kind =? 'unwrap'
+    if present {
+        lhs=ref_present_field(lhs)
+        if lhs =? 0 {return 0}
+    }
     if nodes.ptr[lhs].kind not=? 'field' {return ref_sib_list_store(statement lhs target)}
     if ut_safe_used and ref_safe_path_ancestor(lhs) {fatal(nodes.ptr[statement].pos "a SafePath's representation cannot be mutated; replace the whole SafePath with a proven path");}
     let parent=RefineRareWord(nodes.ptr[lhs].a)
@@ -1295,15 +1308,15 @@ ref_field_store=(statement:int64 target:int64):>int64=>$unsafe {
     # (an optional field's payload contract is checked with the rebuilt record, below: the
     # value is the plain optional until then)
     let stored=ref_field_store_type(target)
-    if compound {value=compound_checked(statement copy_place(lhs) value stored)}
+    if compound {value=compound_checked(statement copy_place(if present {a} else {lhs}) value stored)}
     else {
         check_expr(value stored);
         value=last_checked
     }
     # (an optional field given a value holds it from here on, as an ordinary store's does)
     let held=prune(ntype(value))
-    let filled=types.ptr[prune(stored)].kind =? 'opt' and types.ptr[held].kind not=? 'opt' and held not=? T_VOID
-    let fill=if filled {opt_fill_at(lhs held value)} else {-1}
+    let filled=present or types.ptr[prune(stored)].kind =? 'opt' and types.ptr[held].kind not=? 'opt' and held not=? T_VOID
+    let fill=if filled and not present {opt_fill_at(lhs held value)} else {-1}
     coerce(value stored);
     value=capture_value(value stored @before)
     if not compound {
