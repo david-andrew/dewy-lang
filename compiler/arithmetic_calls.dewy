@@ -337,12 +337,9 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
     # mask. Custom protocols receive the original operand, including 1 or 2^k.
     let helper=name
     let policy=int_policy(ntype(a))
-    if power and ntype(a) =? T_INT and dewy_at(nodes.ptr[n].pos) {
-        let [known exponent]=integer_constant(b)
-        if not known or exponent >=? 1048576 {
-            coerce(a T_MATH_INT);
-            coerce(b T_MATH_INT);
-        }
+    if power and policy =? 0 and is_int(ntype(a)) and ntype(a) not=? T_MATH_INT and is_int(ntype(b)) and dewy_at(nodes.ptr[n].pos) and power_is_wide(a b) {
+        coerce(a T_MATH_INT);
+        coerce(b T_MATH_INT);
     }
     if power and exact_type(ntype(a) nodes.ptr[n].pos) and is_int(ntype(b)) {
         let t=prune(ntype(a))
@@ -395,6 +392,23 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
     result
 }
 
+# Whether the power of a word `base` is computed as an `int` rather than in a fixed number of
+# words: an int64's to an unknown exponent, or one whose multiplications, written out one by one,
+# would take the compiler's memory (`a ^ a` of uint16 is a million bits long). An exponent of
+# more than 16 bits must have a proven bound (exact_bits).
+power_is_wide=(base:int64 exponent:int64):>bool=>$unsafe {
+    let t=ntype(base)
+    let [known most]=integer_constant(exponent)
+    if known and most >=? 1048576 {return t =? T_INT}
+    if not known {
+        if t =? T_INT {return true}
+        let e=prune(ntype(exponent))
+        if e =? T_MATH_INT or types.ptr[e].bits >? 16 {return false}
+        most=if types.ptr[e].bits =? 16 {65535} else {255}
+    }
+    let [fixed_base _]=integer_constant(base)
+    not (known and fixed_base) and most >? 2048 // types.ptr[prune(t)].bits
+}
 # An exponent's value when it is a literal or names a module constant of integer
 # arithmetic (`x ^ MASK`, MASK = 2^32 - 1). O(the constant's expression), and only
 # for a `^` whose exponent is a name.
