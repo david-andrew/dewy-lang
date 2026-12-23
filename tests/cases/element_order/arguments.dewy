@@ -1,0 +1,51 @@
+# An element changed by an operation or through `@` is found after the other arguments ran,
+# whichever way they changed or kept the array that holds it.
+$runtime_checks
+Box:type=type of [xs:array<int64> k:int64]
+let g:array<array<int64>>=[]
+let kept:array<array<int64>>=[]
+let bits:array<array<bool>>=[]
+let kept_bits:array<array<bool>>=[]
+let boxes:array<Box>=[]
+let kept_boxes:array<Box>=[]
+start=():>void=>{ g=[[1 2 3] [4 5 6]]; kept=[]; bits=[[true] [false true]]; boxes=[Box([1 2] 5) Box([3 4] 6)] }
+grow=(k:int64):>int64=>{ loop i in [0..3000) { g.push([i]) } return k }
+keep=(k:int64):>int64=>{ kept=g; return k }
+keep_bit=(b:bool):>bool=>{ kept_bits=bits; loop i in [0..500) { bits.push([b]) } return b }
+keep_box=(k:int64):>int64=>{ kept_boxes=boxes; loop i in [0..500) { boxes.push(Box([] i)) } return k }
+keep_boxes=(k:int64):>int64=>{ kept_boxes=boxes; return k }
+say=(k:int64):>int64=>{ printl("say {k}"); return k }
+append=(@xs:array<int64> v:int64):>int64=>{ xs.push(v); return xs.length }
+add=(@x:int64 v:int64):>void=>{ x+=v }
+main=():>void=>{
+    start(); g[1].push(grow(7)); printl(g[1] g.length)
+    start(); g[1].extend([grow(7) grow(8)]); printl(g[1] g.length)
+    start(); g[1].resize(grow(4)); printl(g[1] g.length)
+    start(); g[1].truncate(grow(2)); printl(g[1] g.length)
+    start(); g[1].reserve(grow(100)); g[1].push(9); printl(g[1] g.length)
+    start(); printl(g[1].pop(grow(1)) g[1] g.length)
+    start(); g[1][0]=grow(7); printl(g[1] g.length)
+    start(); g[1][0]+=grow(7); printl(g[1] g.length)
+
+    start(); g[1].push(keep(7)); printl(g kept)
+    start(); g[1].extend([keep(7)]); printl(g kept)
+    start(); g[1].insert(keep(7) 0); printl(g kept)
+    start(); g[1].insert(7 keep(0)); printl(g kept)
+    start(); g[1].resize(keep(4)); printl(g kept)
+    start(); printl(g[1].pop(keep(1)) g kept)
+    start(); printl(append(@g[1] keep(7)) g kept)
+    start(); add(@g[1][0] keep(7)); printl(g kept)
+    start(); g[say(1)].insert(say(0) say(3)); printl(g)
+
+    start(); bits[1].push(keep_bit(true)); printl(bits[1] kept_bits[1] bits.length)
+    start(); boxes[1].xs.push(keep_box(7)); printl(boxes[1].xs kept_boxes[1].xs boxes.length)
+    start(); printl(append(@boxes[1].xs keep_boxes(7)) boxes[1].xs kept_boxes[1].xs)
+
+    let l:array<array<int64>>=[[1 2 3] [4 5 6]]
+    let kept_l:array<array<int64>>=[]
+    let keep_l=(k:int64 $capture @l $capture @kept_l):>int64=>{ kept_l=l; return k }
+    l[1].push(keep_l(7)); printl(l kept_l)
+    printl(append(@l[1] keep_l(8)) l kept_l)
+    loop @row in l { row.push(keep_l(9)) }
+    printl(l kept_l)
+}

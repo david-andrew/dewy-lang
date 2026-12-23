@@ -7,7 +7,8 @@ from p"lower.dewy" import (FW_NEAR FnWrites LF_ELEMENTVIEW fr_any fr_any_known f
 from p"expr.dewy" import (IN)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"check.dewy" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_VALUEITER LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM LF_VALUECAP fns globals lib_dir locals)
-from p"ast.dewy" import (NF_EXTERN NF_GLOBAL NF_MUT NF_RELOOKUP has_flag kid kid2 kid_c kid_d lists nkids nodes)
+from p"map_entry_places.dewy" import (map_place_index)
+from p"ast.dewy" import (NF_EXTERN NF_GLOBAL NF_INBOUNDS NF_MUT NF_RELOOKUP add_flag clear_flag has_flag kid kid2 kid_c kid_d lists nkids nodes)
 from p"types.dewy" import (T_MATH_INT fields is_int prune structs struct_targ targ tkind type_eq types variants)
 from p"type_ops.dewy" import (int_policy is_managed math_optional ptr_optional)
 from p"checked_eval.dewy" import (cx_token_values)
@@ -545,48 +546,75 @@ mentions_var=(n:LAWord r:LAWord):>bool=>$unsafe {
     }
     return false
 }
+# Whether `n`, evaluated after the place `a`, may replace, resize or share an array or box on the
+# way to it (`grid[0].push(f())`, where `f` changes or copies `grid`): the place is to be found
+# after `n`, as an address taken before would then be another value's. O(n).
+moves_place=(a:LAWord n:LAWord):>bool=>$unsafe {
+    let k=nodes.ptr[a].kind
+    if k =? 'ident' and (nodes.ptr[a].aux not=? int32(1) or LAWord(locals.ptr[LAWord(nodes.ptr[a].sym)].flags) & LF_ALIAS =? 0) {return false}
+    if not assign_rhs_effects(n) {return false}
+    let r=place_var(a)
+    if not pw_heap and not pw_box {return false}
+    r =? 0 or nodes.ptr[r].aux not=? int32(1) or not mut_plain_root(r) or mentions_var(n r)
+}
 # Whether `xs[0].push(value)` (e) has to work out its arguments before the place of its array.
 # Finding a place inside other storage makes every array on the way to it one that nothing else
 # shares, and an argument that keeps the whole (`xs[0].push(f(xs))`) shares them again. O(e).
 place_waits=(e:LAWord):>bool=>$unsafe {
     let target=kid(e 0)
-    let root=place_var(target)
-    if not pw_heap and not pw_box {return false}
-    let holds=false
+    if nodes.ptr[target].kind =? 'ident' and (nodes.ptr[target].aux not=? int32(1) or LAWord(locals.ptr[LAWord(nodes.ptr[target].sym)].flags) & LF_ALIAS =? 0) {return false}
     loop i in [1..nkids(e)) {
-        if assign_rhs_effects(kid(e i)) {return true}
-        if is_managed(ntype(kid(e i))) and tkind(ntype(kid(e i))) not=? 'str_' {holds=true}
-    }
-    if not holds {return false}
-    if root =? 0 {return true}
-    loop i in [1..nkids(e)) {
-        if mentions_var(kid(e i) root) {return true}
+        let n=kid(e i)
+        if moves_place(target n) {return true}
+        if is_managed(ntype(n)) and tkind(ntype(n)) not=? 'str_' {
+            let root=place_var(target)
+            if (pw_heap or pw_box) and (root =? 0 or mentions_var(n root)) {return true}
+        }
     }
     false
 }
 # Whether the place a, args[i] of a call that may change it, has to be found after the
 # arguments that follow it, which may keep a copy of what it is part of. O(the call).
 mut_place_waits=(a:LAWord args:array<int64> i:LAWord):>bool=>$unsafe {
-    place_var(a);
-    if not pw_heap and not pw_box {return false}
     loop j in [i + 1..args.length) {
-        if assign_rhs_effects(args.ptr[j]) {return true}
+        if moves_place(a args.ptr[j]) {return true}
     }
     false
 }
-# The indices on the way to the place a, outermost first, that have to be worked out before `by`
-# runs, as `by` may change what they read (0: anything they read). O(a * by).
-held_indices=(a:LAWord by:LAWord=0):>array<int64>=>$unsafe {
+# What the program wrote to choose the element of the step `st`: an array's index or a
+# dictionary's key (never the entry's position, which another key may change). 0 for a field.
+place_selector=(st:LAWord):>LAWord=>$unsafe {
+    if nodes.ptr[st].kind not=? 'index' or nodes.ptr[st].b =? 0 {return 0}
+    if not map_place_index(st) {return LAWord(nodes.ptr[st].b)}
+    let key=kid(LAWord(nodes.ptr[st].b) 1)
+    loop nodes.ptr[key].kind =? 'conv' {key=LAWord(nodes.ptr[key].a)}
+    LAWord(key)
+}
+# The steps on the way to the place a, outermost first, whose index or key has to be worked out
+# before `by` runs, as `by` may change what it reads (0: anything it reads). O(a * by).
+held_steps=(a:LAWord by:LAWord=0):>array<int64>=>$unsafe {
     let steps:array<int64>=[]
-    let x=a
-    loop true {
-        let k=nodes.ptr[x].kind
-        let ib=LAWord(nodes.ptr[x].b)
-        if k =? 'index' and ib not=? 0 and not has_flag(x NF_RELOOKUP) and (assign_rhs_effects(ib) or (if by =? 0 {nodes.ptr[ib].kind not=? 'int_lit'} else {not index_stable(ib by)})) {steps.insert(ib 0);}
-        if k not=? 'field' and k not=? 'index' and k not=? 'unwrap' and k not=? 'narrow' {break}
-        x=LAWord(nodes.ptr[x].a)
+    loop st in place_steps(a) {
+        let n=place_selector(st)
+        if n =? 0 or has_flag(st NF_RELOOKUP) {continue}
+        if assign_rhs_effects(n) or (if by =? 0 {nodes.ptr[n].kind not=? 'int_lit'} else {not index_stable(n by)}) {steps.push(st)}
     }
     steps
+}
+# Drop what was proven of the indexes of the place a, which held before code that may since have
+# resized an array: the steps for `proven_again`. (A dictionary's entry is found again.)
+proven_before=(a:LAWord):>array<int64>=>$unsafe {
+    let proven:array<int64>=[]
+    loop st in place_steps(a) {
+        if has_flag(st NF_INBOUNDS) and not map_place_index(st) {
+            proven.push(st)
+            clear_flag(st NF_INBOUNDS)
+        }
+    }
+    proven
+}
+proven_again=(proven:array<int64>):>void=>$unsafe {
+    loop st in proven {add_flag(st NF_INBOUNDS)}
 }
 checked_call_mutmask=(n:LAWord):>LAWord=>$unsafe {
     let k=nodes.ptr[n].kind
@@ -722,6 +750,73 @@ assign_rhs_effects=(n0:LAWord):>bool=>$unsafe {
         }
         return false
     }
+}
+# Where an index or key of the place `a` that calls something stands: 0 for none, 1 for the
+# last step alone, an array's index, and 2 for any other. A dictionary's entry is found with a
+# copy of the whole place before it, so an index or key there would run again; and what one
+# calls may share or replace an array found before it.
+place_selectors_run=(a:LAWord):>int64=>$unsafe {
+    let n=a
+    let found=0
+    let first=true
+    loop true {
+        let k=nodes.ptr[n].kind
+        if k =? 'index' {
+            let map=map_place_index(n)
+            let s=place_selector(n)
+            if s not=? 0 and assign_rhs_effects(s) {
+                if map or not first {return 2}
+                found=1
+            }
+            if map and found not=? 0 {return 2}
+            first=false
+        } else if k not=? 'field' and k not=? 'unwrap' and k not=? 'narrow' {return found}
+        n=LAWord(nodes.ptr[n].a)
+    }
+    found
+}
+# Whether finding the place `a` as written would run one of its indexes or keys twice.
+place_selectors_repeat=(a:LAWord):>bool=>$unsafe {
+    let n=a
+    let map=false
+    loop true {
+        let k=nodes.ptr[n].kind
+        if k =? 'index' {
+            if map and not has_flag(n NF_RELOOKUP) and assign_rhs_effects(place_selector(n)) {return true}
+            if map_place_index(n) {map=true}
+        } else if k not=? 'field' and k not=? 'unwrap' and k not=? 'narrow' {return false}
+        n=LAWord(nodes.ptr[n].a)
+    }
+    false
+}
+# Whether an assignment of `rhs` to the place `a` has to keep a dictionary's keys on the way to
+# it rather than its entries' positions, which `rhs` may change.
+place_keys_wait=(a:LAWord rhs:LAWord):>bool=>$unsafe {place_in_map(a) and moves_place(a rhs)}
+# Whether the place `a` is in an entry of a dictionary.
+place_in_map=(a:LAWord):>bool=>$unsafe {
+    let n=a
+    loop true {
+        let k=nodes.ptr[n].kind
+        if k =? 'index' and map_place_index(n) {return true}
+        if k not=? 'index' and k not=? 'field' and k not=? 'unwrap' and k not=? 'narrow' {return false}
+        n=LAWord(nodes.ptr[n].a)
+    }
+    false
+}
+# Whether what the index of the element `e` calls may give the place it selects from, read
+# before it as in `grid[0][f()]`, another value, which frees the one read.
+index_changes_source=(e:LAWord):>bool=>$unsafe {
+    let a=LAWord(nodes.ptr[e].a)
+    let n=place_selector(e)
+    if nodes.ptr[a].kind =? 'ident' or not assign_rhs_effects(n) {return false}
+    let r=place_var(a)
+    if r =? 0 {return false}
+    if nodes.ptr[r].aux =? int32(1) {
+        let l=LAWord(nodes.ptr[r].sym)
+        let fl=LAWord(locals.ptr[l].flags)
+        if fl & LF_CAPTURE not=? 0 or is_shared(l) or fl & (LF_ALIAS | LF_BYREF) not=? 0 and fl & LF_VALUEITER =? 0 {return true}
+    }
+    may_write_root(n r)
 }
 index_stable=(n:LAWord rhs:LAWord):>bool=>$unsafe {
     let k=nodes.ptr[n].kind

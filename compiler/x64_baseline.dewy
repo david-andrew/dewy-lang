@@ -46,7 +46,7 @@ from p"integer_conversions.dewy" import (integer_constant)
 from p"ir.dewy" import (ir_lines ir_pos ir_positions)
 from p"ir_builders.dewy" import (ir_line_fill)
 from p"lower.dewy" import (BOX_HDR HK LF_ELEMENTVIEW LF_HELDVIEW LK_HELPER LK_INST VC_AGG VC_FLT VC_INT VC_VOID cur_fn global_off lfuncs lower_epoch mt_active_off once_slots ro_starts rodata stack_closure_passed)
-from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change consumed_waits copy_through fn_leaves_globals held_indices lpath_key lpath_root map_key_waits may_write_heap may_write_root mentions_local mut_alias_check mut_alias_check_span mut_place_waits place_text place_var place_waits same_var shares_mut_root write_root)
+from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change consumed_waits copy_through fn_leaves_globals held_steps index_changes_source lpath_key lpath_root map_key_waits may_write_heap may_write_root mentions_local moves_place mut_alias_check_span place_in_map place_keys_wait place_selectors_repeat place_selectors_run place_text place_var place_waits proven_again proven_before same_var shares_mut_root write_root)
 from p"lower_closure_borrow.dewy" import (closure_borrow_param)
 from p"lower_closures.dewy" import (closure_env_shareable env_layout spawn_owned_capture stack_closure_local)
 from p"lower_determinism.dewy" import (det_check)
@@ -3285,6 +3285,7 @@ bl_can_mut_place=(e:BlWord):>bool=>$unsafe {
         if nodes.ptr[e].aux not=? 0 {return false}
         let a:BlWord=BlWord(nodes.ptr[e].a)
         let bk=types.ptr[prune(ntype(a))].kind
+        if place_selectors_run(e) >? 1 {return false}
         return bk =? 'ptr' or ((bk =? 'fixed' or bk =? 'array') and bl_can_mut_place(a))
     }
     if k =? 'unwrap' or k =? 'narrow' {
@@ -4125,6 +4126,10 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                     let aq:BlWord=(ainfo >> 8) & 0xFFFFFF
                     let bk=types.ptr[aq].kind
                     if bk not=? 'array' and bk not=? 'str_' and bk not=? 'ptr' and bk not=? 'fixed' {ok=false; break}
+                    if bk not=? 'ptr' and np[a].kind not=? 'ident' {
+                        if index_changes_source(e) {ok=false; break}
+                        np=nodes.ptr; nd=np + e
+                    }
                     let et0:BlWord=BlWord(nd[0].type)
                     let einfo:BlWord=tip[et0]
                     if (einfo & 1) =? 0 {
@@ -4295,6 +4300,7 @@ bl_scan_assign=(e:BlWord):>bool=>$unsafe {
         if bk not=? 'array' and bk not=? 'ptr' and bk not=? 'fixed' {return false}
         if (bk =? 'array' or bk =? 'fixed') and not bl_can_mut_place(BlWord(nodes.ptr[a].a)) {return false}
     }
+    if (ak =? 'index' or ak =? 'field') and (place_selectors_repeat(a) or place_keys_wait(a BlWord(nodes.ptr[e].b))) {return false}
     if aux =? 0 and node_op(nodes.ptr[e].op_ext) not=? 47 {
         if (ainfo & BL_TI_SAT) not=? 0 {return false}
         let cop=compound_op(BlWord(node_op(nodes.ptr[e].op_ext)))
@@ -4635,7 +4641,7 @@ bl_scan_call=(e:BlWord):>bool=>$unsafe {
             if (pinfo & 1) =? 0 {return false}
             let is_mut=mm not=? 0 and i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0
             if is_mut {
-                if not bl_can_mut_place(arg) or copy_through(arg  sym) or mut_place_waits(arg kids(e) -1) {return false}
+                if not bl_can_mut_place(arg) or copy_through(arg  sym) or bl_mut_waits(e i) {return false}
             } else {
                 if (pinfo & 12) =? 8 {bl_scan_has_float=true}
                 if (pinfo & 32) not=? 0 {
@@ -4700,7 +4706,7 @@ bl_scan_call=(e:BlWord):>bool=>$unsafe {
             let pinfo=bl_tinfo(pt)
             if (pinfo & 1) =? 0 or (pinfo & 12) =? 0 {return false}
             if ((mm >> i) & 1) not=? 0 {
-                if not bl_can_mut_place(arg) or copy_through(arg  0) or mut_place_waits(arg kids(e) -1) {return false}
+                if not bl_can_mut_place(arg) or copy_through(arg  0) or bl_mut_waits(e i) {return false}
                 ni += 1
             } else if (pinfo & 12) =? 8 {nf += 1; bl_scan_has_float=true}
             else {ni += 1}
@@ -4912,9 +4918,26 @@ bl_fmt_struct_ok=(e:BlWord):>bool=>$unsafe {
     true
 }
 
+# Whether argument i of the call e is a place to be found after another argument runs.
+bl_mut_waits=(e:BlWord i:BlWord):>bool=>$unsafe {
+    let base=BlWord(nodes.ptr[e].list)
+    let a=BlWord(lists.ptr[base + i])
+    loop j in [(if nodes.ptr[e].c =? 0 {i + 1} else {0})..BlWord(nodes.ptr[e].nlist)) {
+        if j not=? i and moves_place(a BlWord(lists.ptr[base + j])) {return true}
+    }
+    false
+}
+# Whether an array operation's array is found after its other arguments, through a dictionary's
+# entry: the general lowering's, which keeps the key.
+bl_array_waits=(e:BlWord id:int64 na:BlWord):>bool=>$unsafe {
+    if id not=? IN.push and id not=? IN.insert and id not=? IN.remove and id not=? IN.reserve and id not=? IN.resize and id not=? IN.truncate and id not=? IN.setlen {return false}
+    if na <? 2 or e =? bl_fixed_fill_push or e =? bl_scan_fixed_push {return false}
+    place_in_map(kid(e 0)) and place_waits(e)
+}
 bl_scan_intrinsic=(e:BlWord):>bool=>$unsafe {
     let id=nodes.ptr[e].aux as int64
     let na=nkids(e)
+    if bl_array_waits(e id na) {return false}
     if id =? IN.static_assert {return true}
     if id =? IN.embed {return na =? 1}
     if id =? IN.argv {return na =? 0}
@@ -5895,6 +5918,7 @@ bl_sp_assign_slow=(s:BlWord a:BlWord aux:BlWord ainfo:BlWord):>bool=>$unsafe {
     let ak=nodes.ptr[a].kind
     if aux not=? 0 and aux not=? 2 and aux not=? 3 {return false}
     if ak not=? 'ident' and ak not=? 'field' and ak not=? 'index' and ak not=? 'unwrap' and ak not=? 'narrow' {return false}
+    if (ak =? 'index' or ak =? 'field') and (place_selectors_repeat(a) or place_keys_wait(a BlWord(nodes.ptr[s].b))) {return false}
     if ak =? 'field' and boxed_field_of(a) >=? 0 {
         if aux not=? 0 or node_op(nodes.ptr[s].op_ext) not=? 47 {return false}
         bl_scan_calls += 1
@@ -5966,6 +5990,7 @@ bl_sp_intrinsic_ok=(e:BlWord):>bool=>$unsafe {
     if e <? -999999 {return bl_sp_intrinsic_ok(0)}
     let id=nodes.ptr[e].aux as int64
     let na=nkids(e)
+    if bl_array_waits(e id na) {return false}
     if id =? IN.len or id =? IN.arrcap {
         if na not=? 1 {return false}
         let a0=kid(e 0)
@@ -7314,6 +7339,7 @@ bl_place_addr_other=(e:BlWord write:bool):>void=>$unsafe {
         }
         let bt:BlWord=(ainfo >> 8) & 0xFFFFFF
         let bk=types.ptr[bt].kind
+        if bl_sp_mode and not write and bk not=? 'ptr' and index_changes_source(e) {bl_bail=true; return}
         if bk =? 'ptr' {
             let aoff=bl_plain_local_off(a)
             if aoff >? 0 {
@@ -7374,6 +7400,19 @@ bl_place_addr_other=(e:BlWord write:bool):>void=>$unsafe {
             op_rr(0x01  true  RCX  RAX)
             return
         }
+        # (the place an index chooses from is found after what the index calls, which may share
+        # or replace an array on the way there)
+        let run_off:XWord=0
+        if write and bk not=? 'str_' and bl_frozen_off_of(ixn) =? 0 {
+            let runs=place_selectors_run(e)
+            if runs >? 1 {bl_bail=true; return}
+            if runs =? 1 {
+                bl_eval_borrowed(ixn)
+                if bl_bail {return}
+                run_off=bl_tmp_alloc(8)
+                mov_mr_rbp(-run_off  RAX)
+            }
+        }
         if bk =? 'array' or bk =? 'str_' {
             if bl_sp_mode and write and bk =? 'str_' {bl_bail=true; return}
             let aoff=if not write {bl_plain_local_off(a)} else {0}
@@ -7422,9 +7461,12 @@ bl_place_addr_other=(e:BlWord write:bool):>void=>$unsafe {
                     mov_rm_rbp(R10  -poff)
                     mov_mr(R10  0  RAX)
                 }
-                bl_eval_index(ixn)
-                if bl_bail {return}
-                mov_rr(RCX  RAX)
+                if run_off >? 0 {mov_rm_rbp(RCX  -run_off)}
+                else {
+                    bl_eval_index(ixn)
+                    if bl_bail {return}
+                    mov_rr(RCX  RAX)
+                }
                 mov_rm_rbp(R10  -poff)
                 mov_rm(RAX  R10  0)
             } else if nodes.ptr[a].kind =? 'ident' {
@@ -7457,9 +7499,12 @@ bl_place_addr_other=(e:BlWord write:bool):>void=>$unsafe {
             bl_place_addr(a  write)
             if bl_bail {return}
             mov_mr_rbp(-boff  RAX)
-            bl_eval_index(ixn)
-            if bl_bail {return}
-            mov_rr(RCX  RAX)
+            if run_off >? 0 {mov_rm_rbp(RCX  -run_off)}
+            else {
+                bl_eval_index(ixn)
+                if bl_bail {return}
+                mov_rr(RCX  RAX)
+            }
             let flen=fixed_len(bt)
             if nodes.ptr[ixn].kind not=? 'int_lit' and not has_flag(e NF_INBOUNDS) and not fixed_index_domain(ixn  flen) {
                 mov_imm(RDX  XWord(flen))
@@ -8811,9 +8856,7 @@ bl_eval_call_mut_check=(e:BlWord sym:BlWord na:BlWord lbase:BlWord mm:BlWord):>v
     # (an element passed as a copy and written back, or found after other arguments: the
     # general lowering's)
     loop i in [0..na) {
-        if i >=? 64 or (mm & (BlWord(1) << (BlWord(i) & 63))) =? 0 {continue}
-        let arg=BlWord(lists.ptr[lbase + i])
-        if copy_through(arg sym) or mut_place_waits(arg kids(e) -1) {bl_bail=true; return}
+        if i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0 and (copy_through(BlWord(lists.ptr[lbase + i]) sym) or bl_mut_waits(e i)) {bl_bail=true; return}
     }
 }
 
@@ -9940,7 +9983,8 @@ bl_intr_init_disp=():>void=>$unsafe {
 
 # Work out a place's indices ahead of the place; the caller restores bl_frozen_n after it.
 bl_hold_indices=(steps:array<int64>):>void=>$unsafe {
-    loop ib in steps {
+    loop st in steps {
+        let ib=BlWord(nodes.ptr[st].b)
         if bl_frozen_off_of(ib) >? 0 {continue}
         bl_eval_borrowed(ib)
         if bl_bail {return}
@@ -9954,7 +9998,7 @@ bl_hold_indices=(steps:array<int64>):>void=>$unsafe {
 bl_room=(e:BlWord poff:XWord):>bool=>$unsafe {
     let target=kid(e 0)
     if place_waits(e) {
-        bl_hold_indices(held_indices(target e))
+        bl_hold_indices(held_steps(target))
         return true
     }
     bl_place_addr(target  true)
@@ -9965,7 +10009,9 @@ bl_room=(e:BlWord poff:XWord):>bool=>$unsafe {
 bl_room_found=(e:BlWord poff:XWord fmark:BlWord voff:XWord=0 vt:BlWord=0):>void=>$unsafe {
     let smark=bl_scope_n
     if vt >? 0 and is_managed(vt) {bl_scope_push(voff  vt  vc(vt) =? VC_AGG)}
+    let proven=proven_before(kid(e 0))
     bl_place_addr(kid(e 0)  true)
+    proven_again(proven)
     mov_mr_rbp(-poff  RAX)
     bl_frozen_n=fmark
     bl_scope_n=smark
@@ -15034,7 +15080,7 @@ bl_emit_assign=(s:BlWord):>void=>$unsafe {
         # Plain = (match gen_assign: freeze Dewy destination indices before rhs; Jo evaluates rhs first)
         let fmark=bl_frozen_n
         if (nodes.ptr[a].kind =? 'index' or nodes.ptr[a].kind =? 'field') and dewy_at(nodes.ptr[s].pos) and (assign_rhs_effects(b0) or assign_rhs_effects(a)) {
-            bl_hold_indices(held_indices(a  b0))
+            bl_hold_indices(held_steps(a  b0))
             if bl_bail {return}
         }
         let bf=if nodes.ptr[a].kind =? 'field' {boxed_field_of(a)} else {-1}

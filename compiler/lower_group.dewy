@@ -21,7 +21,7 @@ from p"packed_bits.dewy" import (pack_word_bits pack_word_bytes pack_word_shift 
 from p"numeric_library_types.dewy" import (is_packed_nd)
 from p"checker_generators.dewy" import (gen_type_contains)
 from p"type_constructors.dewy" import (tb_generators_seen tb_packed_seen)
-from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change box_pin_needed copy_through fr_in_element held_indices lm_change_at lm_resizing_call lpath_key lpath_root map_key_waits may_write_heap may_write_root mentions_local mentions_var mut_alias_check mut_may_reach mut_place_waits path_within place_steps place_text place_var place_waits same_var shares_mut_root stops_midway unchanged_by write_root)
+from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change box_pin_needed copy_through fr_in_element held_steps index_changes_source lm_change_at lm_resizing_call lpath_key lpath_root map_key_waits may_write_heap may_write_root mentions_local mentions_var mut_alias_check mut_may_reach mut_place_waits path_within place_selector place_steps place_text place_var place_waits proven_again proven_before same_var shares_mut_root stops_midway unchanged_by write_root)
 from p"lower_helpers.dewy" import (field_list fixed_elem_addr fixed_loop_begin fixed_loop_end)
 from p"lower_generators.dewy" import (gen_for_generator gen_fuse_active gen_fuse_brk_scope gen_fuse_fold gen_fuse_init_decl gen_fuse_try_while gen_fuse_yield gen_intrinsic_iter_done gen_intrinsic_iter_value gen_lazy)
 from p"lower.dewy" import (HK once_slots BOX_HDR BuildItem CopyBack FixedPath LF_ELEMENTVIEW LF_HELDVIEW LoanCapacity LoopInfo Place VC_AGG VC_FLT VC_INT VC_VOID Val arg_snapshots box_slot building comprehension_push_index cond_depth copy_backs ctl cur_block cur_block_i cur_fn cur_ret env_v fixed_fill_count fixed_fill_exact fixed_fill_push fixed_fill_slot fixed_fill_type fixed_paths fp_bases fp_calls fp_escape fp_kill fp_lambda fp_written frozen held_views loan_capacities loops lower_entry lower_epoch opt_release pinned_box pinned_type pw_heap scope_defers scope_locals sret_v stack_closure_passed stack_closure_targets tl_items tl_values uniq_fields uniq_locals zero_ctls zero_state)
@@ -36,7 +36,8 @@ from p"checker_compound_values.dewy" import (compound_op)
 from p"checks_thin.dewy" import (jd mutable_loop_syntax readonly_global)
 from p"debug_scopes.dewy" import (debug_declared debug_scope_pop)
 from p"ir.dewy" import (A_NONNULL A_RC1 M_FLOAT M_SIGNED VF VI VOP_SPLAT_B VOP_SPLAT_C VS dbg_on ir ir_cold mulh_ok)
-from p"ast.dewy" import (NF_COMPREHENSION NF_EXTERN NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INDEX_CAPTURED NF_INCLUSIVE NF_MUT NF_STEP NF_STMT NF_U64 NF_UNSCOPED add_flag clear_flag has_flag kid kid2 kids lists mk nkids nkids2 nodes)
+from p"map_entry_places.dewy" import (map_place_index)
+from p"ast.dewy" import (NF_COMPREHENSION NF_EXTERN NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists mk nkids nkids2 nodes)
 from p"ir_types.dewy" import (Op)
 from p"types.dewy" import (T_F32 T_FLOAT T_I32 T_INT T_MAT4 T_MATH_INT T_NEVER T_RANGE T_STR T_U64 T_U8 T_VEC4 T_VOID fields is_int is_union is_vec prune ptr_size structs targ telem tkind ts_dewy tsize type_eq types union_members variants)
 from p"type_ops.dewy" import (fixed_len int_policy is_managed layout math_optional mk_array mk_box ptr_optional secret_repr type_has_fn type_str union_holder union_index)
@@ -679,8 +680,57 @@ set_word_narrowed=(e:LGWord w:LGWord from_:LGWord to:LGWord):>int64=>$unsafe {
     }
     d
 }
+# The array or text the element e is of, read before its index runs: kept for the statement
+# when what the index calls may replace it.
+gen_index_source=(e:LGWord):>LGWord=>$unsafe {
+    let a=LGWord(nodes.ptr[e].a)
+    let v=gen_expr(a)
+    let t=ntype(a)
+    if not v.owned and index_changes_source(e) {v=own_at(a v t)}
+    borrow(v t);
+    v.v
+}
+# The same for a fixed array or vector, which lies in what holds it: a copy.
+fixed_index_source=(e:LGWord):>Place=>$unsafe {
+    if index_changes_source(e) {return Place[true gen_index_source(e)]}
+    gen_place(LGWord(nodes.ptr[e].a) false)
+}
+# Whether an index or key of the place `a` calls something: it runs before the place is found
+# (what it calls may share or replace an array on the way there, and a dictionary's entry is
+# found with a copy of the place before it, which would run it again).
+place_waits_itself=(a:LGWord):>bool=>$unsafe {
+    let n=a
+    let runs=false
+    loop true {
+        let k=nodes.ptr[n].kind
+        if k =? 'index' {
+            if not runs {
+                let s=place_selector(n)
+                runs=s not=? 0 and assign_rhs_effects(s) and not frozen.has(s)
+            }
+        }
+        else if k =? 'ident' {return runs}
+        else if k not=? 'field' and k not=? 'unwrap' and k not=? 'narrow' {return false}
+        n=LGWord(nodes.ptr[n].a)
+    }
+    false
+}
 gen_place=(e:LGWord write:bool):>Place=>$unsafe {
     let k=nodes.ptr[e].kind
+    if write and (k =? 'index' or k =? 'field') and place_waits_itself(e) {
+        let slot=box_slot
+        let pin=pinned_box
+        box_slot=false
+        let held:array<int64>=[]
+        hold_indices(held_steps(e) @held)
+        box_slot=slot
+        pinned_box=pin
+        let proven=proven_before(e)
+        let place=gen_place(e true)
+        proven_again(proven)
+        free_indices(held)
+        return place
+    }
     if k =? 'ident' {
         if nodes.ptr[e].aux =? LGI32(1) {return local_place(LGWord(nodes.ptr[e].sym) write)}
         if nodes.ptr[e].aux =? LGI32(2) {
@@ -812,13 +862,14 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
                 arr=read_place(base bt)
                 # re-read: evaluating the index cannot change the array place
             }
-            else if nodes.ptr[a].kind =? 'ident' {
-                # (the index first: a call in it may change the array, as nodes[mk()] grows nodes)
+            else if nodes.ptr[a].kind =? 'ident' or map_place_index(e) {
+                # (the index first: a call in it may change the array, as nodes[mk()] grows nodes,
+                # and a dictionary's key may move its entries)
                 idx=if inb {gen_index_ib(ixn)} else {gen_index(ixn)}
                 arr=gen_borrowed(a).v
             }
             else {
-                arr=gen_borrowed(a).v
+                arr=gen_index_source(e)
                 idx=if inb {gen_index_ib(ixn)} else {gen_index(ixn)}
             }
             let safety=if inb or has_flag(e NF_INBOUNDS) {1} else {index_safety(a ixn)}
@@ -838,7 +889,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
                 arr=gen_borrowed(a).v
             }
             else {
-                arr=gen_borrowed(a).v
+                arr=gen_index_source(e)
                 idx=gen_index(LGWord(nodes.ptr[e].b))
             # (as for arrays: an index a loop keeps below the string's length needs no check)
             }
@@ -850,7 +901,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
             return Place[true e_bin('add' VI e_addi(arr 24) idx)]
         }
         if bk =? 'fixed' {
-            let base=gen_place(a write)
+            let base=if write {gen_place(a true)} else {fixed_index_source(e)}
             let ixn:LGWord=LGWord(nodes.ptr[e].b)
             let idx=gen_index(ixn)
             let n=fixed_len(bt)
@@ -867,7 +918,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
             return Place[true e_bin('add' VI place_addr(base bt) e_bin('mul' VI idx e_iconst(esz)))]
         }
         if bk =? 'vec' {
-            let base=gen_place(a write)
+            let base=if write {gen_place(a true)} else {fixed_index_source(e)}
             let idx=gen_index(LGWord(nodes.ptr[e].b))
             if proof_check {proof_index(e idx e_iconst(if bt =? T_MAT4 {4} else {vec_comps(bt)}))}
             let esz:LGWord=4
@@ -936,6 +987,19 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
     if val.owned {reg_temp_vreg(val.v t);}
     return Place[false val.v]
 }
+# The index or key n run now, its value kept for the statement: whether it wasn't kept yet.
+freeze_selector=(n:LGWord):>bool=>$unsafe {
+    let k=nodes.ptr[n].kind
+    if k =? 'int_lit' or k =? 'bool_lit' or (k =? 'str_lit' and nkids(n) =? 0) or frozen.has(n) {return false}
+    let t=ntype(n)
+    if is_managed(t) or vc(t) =? VC_AGG {
+        let v=gen_held_source(n)
+        borrow(v t)
+        frozen[n]=v.v
+    }
+    else {frozen[n]=freeze_scalar(gen_index(n) t)}
+    true
+}
 # The address a call is given for its argument a, args[i], which it may change.
 mut_arg=(a:LGWord args:array<int64> i:LGWord mutmask:LGWord callee:LGWord):>LGWord=>$unsafe {
     pinned_box=-1
@@ -987,7 +1051,7 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
     let ap=args.ptr
     # (the arguments whose place is found after the others)
     let waiting:array<int64>=[]
-    let held_steps:array<int64>=[]
+    let held_keys:array<int64>=[]
     # (where the owned values waiting for the later arguments are in `building`)
     let handed:array<int64>=[]
     let first:LGWord=LGWord(out.length)
@@ -1000,7 +1064,7 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
                 continue
             }
             if mut_place_waits(a args i) {
-                hold_indices(held_indices(a) @held_steps);
+                hold_indices(held_steps(a) @held_keys);
                 waiting.push(i);
                 out.push(-1);
                 continue
@@ -1072,8 +1136,12 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
         }
         out.push(val.v);
     }
-    loop i in waiting {out.ptr[first + i] = mut_arg(ap[i] args i mutmask callee);}
-    free_indices(held_steps);
+    loop i in waiting {
+        let proven=proven_before(ap[i])
+        out.ptr[first + i] = mut_arg(ap[i] args i mutmask callee);
+        proven_again(proven);
+    }
+    free_indices(held_keys);
     # (what `copy_in` waits with stays until `copy_back`)
     loop handed.length >? 0 {
         let at=handed.pop()
@@ -1085,9 +1153,9 @@ copy_in=(a:LGWord):>LGWord=>$unsafe {
     let t=ntype(a)
     let cb=CopyBack[a new_temp(t) []]
     loop st in place_steps(a) {
-        if nodes.ptr[st].kind =? 'index' {cb.idx.push([LGWord(nodes.ptr[st].b) gen_expr(LGWord(nodes.ptr[st].b)).v]);}
+        let ib=place_selector(st)
+        if ib not=? 0 and freeze_selector(ib) {cb.idx.push([ib frozen[ib]]);}
     }
-    loop x in cb.idx {frozen[x[0]] = x[1];}
     let src=place_addr(gen_place(a true) t)
     loop x in cb.idx {frozen.remove(x[0]);}
     let tmp=e_slot(cb.slot)
@@ -1103,15 +1171,9 @@ copy_back=(mark:LGWord):>void=>$unsafe {
         let t=ntype(cb.arg)
         loop x in cb.idx {frozen[x[0]] = x[1];}
         # (what was proven of its indexes held before the call, which may have resized the array)
-        let proven:array<int64>=[]
-        loop st in place_steps(cb.arg) {
-            if has_flag(st NF_INBOUNDS) {
-                proven.push(st)
-                clear_flag(st NF_INBOUNDS)
-            }
-        }
+        let proven=proven_before(cb.arg)
         let dst=gen_place(cb.arg true)
-        loop st in proven {add_flag(st NF_INBOUNDS)}
+        proven_again(proven);
         loop x in cb.idx {frozen.remove(x[0]);}
         if dst.math_opt {release(read_place(dst t) t);}
         else if dst.bit_pack =? 0 {drop_at(place_addr(dst t) t);}
@@ -2801,12 +2863,11 @@ gen_intrinsic_relocate=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     endc();
     return V(-1 false)
 }
-# Work out a place's indices ahead of the place, each kept until free_indices.
+# Work out the indexes and keys of a place's steps ahead of the place, each kept until free_indices.
 hold_indices=(steps:array<int64> @held:array<int64>):>void=>$unsafe {
-    loop ib in steps {
-        if frozen.has(ib) {continue}
-        frozen[ib] = freeze_scalar(gen_index(ib) ntype(ib));
-        held.push(ib);
+    loop st in steps {
+        let n=place_selector(st)
+        if freeze_selector(n) {held.push(n);}
     }
 }
 free_indices=(held:array<int64>):>void=>{
@@ -2819,12 +2880,14 @@ array_place=(e:LGWord):>ArrayPlace=>$unsafe {
     let target=kid(e 0)
     if not place_waits(e) {return ArrayPlace[gen_place(target true) false []]}
     let held:array<int64>=[]
-    hold_indices(held_indices(target e) @held);
+    hold_indices(held_steps(target) @held);
     ArrayPlace[Place[false -1] true held]
 }
 array_place_found=(e:LGWord at:ArrayPlace):>Place=>$unsafe {
     if not at.late {return at.place}
+    let proven=proven_before(kid(e 0))
     let place=gen_place(kid(e 0) true)
+    proven_again(proven);
     free_indices(at.held);
     place
 }
@@ -4295,6 +4358,11 @@ gen_expr_post=(e:LGWord value:Val):>Val=>$unsafe {
     return value
 }
 gen_expr=(e:LGWord):>Val=>$unsafe {
+    # (an index or key of a place, evaluated before what came in between)
+    if frozen.length >? 0 {
+        let v=frozen.get(e)
+        if v not=? none {return V(v false)}
+    }
     let value=if exact_lower_active and exact_has_node(e) {V(exact_low_word(e) false)} else {
         match nodes.ptr[e].kind {
             <'int_lit'> => gen_value_int_lit(e)
@@ -7223,7 +7291,7 @@ gen_assign=(s:LGWord):>void=>$unsafe {
         }
         let held:array<int64>=[]
         if (nodes.ptr[a].kind =? 'index' or nodes.ptr[a].kind =? 'field') and dewy_at(nodes.ptr[s].pos) and (assign_rhs_effects(rhs) or assign_rhs_effects(a)) {
-            hold_indices(held_indices(a rhs) @held);
+            hold_indices(held_steps(a rhs) @held);
         }
         let val=V(-1 false)
         if direct_agg_ok(rhs t) and not assign_rhs_effects(a) and not assign_rhs_effects(rhs) and boxed_field_of(a) <? 0 and not (nodes.ptr[a].kind =? 'field' and nodes.ptr[a].aux =? -4) and (plain_unaliased_local(rhs) or (nodes.ptr[rhs].kind =? 'index' and nodes.ptr[rhs].aux =? 0 and tkind(ntype(LGWord(nodes.ptr[rhs].a))) =? 'array' and plain_read(rhs) and (plain_unaliased_local(a) or (nodes.ptr[a].kind =? 'index' and (is_uniq_array(LGWord(nodes.ptr[a].a)) or fixed_path_of(LGWord(nodes.ptr[a].a)) >=? 0))))) {
