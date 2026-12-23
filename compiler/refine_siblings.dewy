@@ -15,7 +15,7 @@ from p"checks_thin_expr.dewy" import (is_map_type)
 from p"directive_rules.dewy" import (dir_defer)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.dewy" import (IN last_checked)
-from p"facts.dewy" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_VALUE FACT_ROW_ELEMENTS FACT_SELF_BOUND FACT_SIB_BOUND FACT_SIB_NESTED FactProjection FactState)
+from p"facts.dewy" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_VALUE FACT_ROW_ELEMENTS FACT_SELF_BOUND FACT_SIB_BOUND FACT_SIB_NESTED FactProjection FactState fact_terms)
 from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed fact_try_aborted fact_try_active)
 from p"facts_plans.dewy" import (fact_component_selector)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
@@ -41,7 +41,7 @@ from p"refine_rare.dewy" import (ref_field_argument ref_holder_place ref_ir_hold
 from p"refinement_types.dewy" import (FACT_MAX FactBound FactTerm RefAtom RefTerm)
 from p"sibling_types.dewy" import (sibling_block sibling_index)
 from p"type_ops.dewy" import (dt get_struct_inst mk_array)
-from p"types.dewy" import (T_INT T_VOID fields has_var is_int mk_type prune struct_targ structs telem tkind type_eq types)
+from p"types.dewy" import (T_BOOL T_INT T_VOID fields has_var is_int mk_type prune struct_targ structs telem tkind type_eq types)
 from p"util.dewy" import (err_notes name_of)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness.dewy" import (wit_holder_text)
@@ -635,6 +635,8 @@ ref_sib_assume=(@s:FactState self:RefineSibWord atom:RefAtom args:array<int64>):
     if atom.a.kind =? 9 {ref_sib_lists_hold(@s self limit)}
     else {ref_sib_hold(@s self limit)}
 }
+# A dictionary's elements in the facts are whether each key is in it, not its values: below no bound. O(1).
+ref_sib_membership=(v:RefineSibWord):>bool=>$unsafe {v >? 0 and fact_type(RefineSibWord(fact_terms[v].type)) =? T_BOOL}
 # Every element of value is at most limit: its projection, and rows for elements read before.
 ref_sib_hold=(@s:FactState self:RefineSibWord limit:RefineSibWord):>void=>{
     let count:RefineSibWord=0
@@ -653,7 +655,7 @@ ref_sib_hold=(@s:FactState self:RefineSibWord limit:RefineSibWord):>void=>{
     loop j >=? 0 {
         let p=s.projections[j]
         j=fact_projection_after(s j)
-        if p.element {fact_difference(@s p.value limit 0 0)}
+        if p.element and not ref_sib_membership(p.value) {fact_difference(@s p.value limit 0 0)}
     }
 }
 # Every element of every list value holds is at most limit (FACT_SIB_NESTED); lists read before
@@ -681,6 +683,7 @@ ref_sib_lists_hold=(@s:FactState self:RefineSibWord limit:RefineSibWord):>void=>
 }
 # An element read from a value known to hold sibling bounds: O(bounds).
 ref_sib_element_row=(@s:FactState base:RefineSibWord v:RefineSibWord):>void=>{
+    if ref_sib_membership(v) {return}
     let j=fact_projection_first(s base)
     loop j >=? 0 {
         let p=s.projections[j]

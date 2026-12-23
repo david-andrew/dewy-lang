@@ -71,6 +71,20 @@ for name, bad, good in (
     REJECTED[f'narrowed_field_{name}'] = SCORE % bad
     ACCEPTED[f'narrowed_field_{name}'] = SCORE % good, '7\n'
 
+# What a dictionary's facts call its elements, whether a key is in it, was taken for a value below
+# the sibling's length: asking for a key made the sibling non-empty.
+IDS = '''R:type = [nodes:array<int64> = []
+    ids:dict<int64 int64<(<? nodes.length)>> = []]
+g = (@r:R):>int64 => {
+    %s
+}
+main = () => {
+    let r = %s
+    printl(g(@r))
+}
+'''
+REJECTED['sibling_dict_has'] = IDS % ('let known = r.ids.has(3)\n    r.nodes[0]', 'R[]')
+ACCEPTED['sibling_dict_has'] = IDS % ('if r.ids.has(3) {return r.nodes[r.ids[3]]}\n    0', 'R[[5] [3->0]]'), '5\n'
 
 
 @pytest.mark.parametrize('name', REJECTED)
