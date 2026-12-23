@@ -40,7 +40,7 @@ from p"map_entry_places.dewy" import (map_place_index)
 from p"ast.dewy" import (NF_COMPREHENSION NF_EXTERN NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists mk nkids nkids2 nodes)
 from p"ir_types.dewy" import (Op)
 from p"types.dewy" import (T_F32 T_FLOAT T_I32 T_INT T_MAT4 T_MATH_INT T_NEVER T_RANGE T_STR T_U64 T_U8 T_VEC4 T_VOID fields is_int is_union is_vec prune ptr_size structs targ telem tkind ts_dewy tsize type_eq types union_members variants)
-from p"type_ops.dewy" import (fixed_len int_policy is_managed layout math_optional mk_array mk_box ptr_optional secret_repr type_has_fn type_str union_holder union_index)
+from p"type_ops.dewy" import (fixed_len indexed_len int_policy is_managed layout math_optional mk_array mk_box ptr_optional secret_repr type_has_fn type_str union_holder union_index)
 from p"checker_tokens.dewy" import (Tok)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"facts.dewy" import (array_len_expr len_of_local lower_length_guards)
@@ -919,8 +919,15 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
         }
         if bk =? 'vec' {
             let base=if write {gen_place(a true)} else {fixed_index_source(e)}
-            let idx=gen_index(LGWord(nodes.ptr[e].b))
-            if proof_check {proof_index(e idx e_iconst(if bt =? T_MAT4 {4} else {vec_comps(bt)}))}
+            let ixn=LGWord(nodes.ptr[e].b)
+            let idx=gen_index(ixn)
+            let n=indexed_len(bt)
+            if nodes.ptr[ixn].kind not=? 'int_lit' and not has_flag(e NF_INBOUNDS) and not fixed_index_domain(ixn n) {
+                iff(e_bin('geu' VI idx e_iconst(n)));
+                e_call_nr3(rt("__panic_bounds") idx e_iconst(n) e_daddr(loc_data(nodes.ptr[e].pos)) -1);
+                endc();
+            }
+            else if proof_check {proof_index(e idx e_iconst(n))}
             let esz:LGWord=4
             if bt =? T_MAT4 {esz=16}
             return Place[true e_bin('add' VI place_addr(base bt) e_bin('mul' VI idx e_iconst(esz)))]

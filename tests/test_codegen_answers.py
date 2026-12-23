@@ -1,8 +1,10 @@
-"""Programs whose compiled code once gave a wrong answer (tests/cases/codegen_answers and
-element_order), also in a debug build (-g), which the golden cases leave out.
+"""Programs whose compiled code once gave a wrong answer (tests/cases/codegen_answers,
+element_order and vector_index), also in a debug build (-g), which the golden cases leave out.
 
-The causes were in integer_conversions, lower_analysis, lower_group, math_ops, opt_cleanup,
-opt_returns, opt_rewrite, x64_baseline and x64_emit."""
+The causes were in checker_indexes, facts_capture, facts_lifecycle, facts_routes,
+facts_slice_prep, integer_conversions, lower_analysis, lower_group, math_ops, opt_cleanup,
+opt_returns, opt_rewrite, x64_baseline and x64_emit. type_ops and witness_ops word and size the
+bounds of a vector's index."""
 import subprocess
 from pathlib import Path
 
@@ -11,8 +13,9 @@ import pytest
 from tests.support import compiler  # noqa: F401
 from tests.waiting import patience
 
-FOLDERS = ['codegen_answers', 'element_order']
-CASES = [case for folder in FOLDERS for case in sorted((Path(__file__).parent / 'cases' / folder).glob('*.dewy'))]
+FOLDERS = ['codegen_answers', 'element_order', 'vector_index']
+CASES = [case for folder in FOLDERS for case in sorted((Path(__file__).parent / 'cases' / folder).glob('*.dewy'))
+         if case.with_suffix('.out').exists() and '# exit:' not in case.read_text()]
 
 
 @pytest.mark.parametrize('case', CASES, ids=lambda p: p.stem)

@@ -94,7 +94,7 @@ from p"refine_rare.dewy" import (ref_self_place_read)
 from p"refine_siblings.dewy" import (ref_sib_bounds_assume ref_sib_contract ref_sib_lists ref_sib_map_read ref_sib_steady)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"string_domains.dewy" import (string_set_obligations string_set_owners string_set_tests)
-from p"type_ops.dewy" import (dt fixed_len simple_enum)
+from p"type_ops.dewy" import (dt fixed_len indexed_len simple_enum)
 from p"types.dewy" import (T_U8 T_BOOL T_INT T_IVEC2 T_IVEC3 T_MATH_INT T_NEVER T_STR T_U64 fields is_int is_union is_vec prune struct_targ structs telem tkind type_eq types union_members variants)
 from p"type_unions.dewy" import (uu_index)
 from p"util.dewy" import (err_notes files intern name_of pos_file pos_in_lib)
@@ -841,7 +841,7 @@ fc_index=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         # (an `int` index's narrowing is the index's own obligation: in bounds, it fits)
         let outer=fact_covered
         let kind=types.ptr[representation_type(ntype(CaptureWord(nodes.ptr[n].a)))].kind
-        fact_covered=if kind =? 'array' or kind =? 'fixed' {CaptureWord(nodes.ptr[n].b)} else {0}
+        fact_covered=if kind =? 'array' or kind =? 'fixed' or kind =? 'vec' {CaptureWord(nodes.ptr[n].b)} else {0}
         if nodes.ptr[CaptureWord(nodes.ptr[n].a)].kind =? 'ident' {
             index=fact_capture(CaptureWord(nodes.ptr[n].b) @s)
             base=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
@@ -853,8 +853,9 @@ fc_index=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         fact_covered=outer
         if fact_route_call not=? 0 {fact_route_selectors[n]=[fact_route_call index]}
         let t=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
-        if types.ptr[t].kind =? 'array' or types.ptr[t].kind =? 'fixed' {
-            let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s base (-1) false T_INT)}
+        if types.ptr[t].kind =? 'array' or types.ptr[t].kind =? 'fixed' or types.ptr[t].kind =? 'vec' {
+            let size=indexed_len(t)
+            let length=if size >=? 0 {fact_constant(@s size)} else {fact_project(@s base (-1) false T_INT)}
             if fact_speculating =? 0 and fact_probe_on and fact_policy not=? 'RequireStatic' {fact_probe_index(n @s index length)}
             # (a member pass's path past a read is one where the read was in bounds)
             else if fact_speculating >? 0 and mem_passing(fact_owner) {fact_index_success(n @s index length)}
@@ -874,6 +875,7 @@ fc_index=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 }
                 if lo not=? 1 or hi not=? 1 {fact_index_success(n @s index length)}
             }
+            if types.ptr[t].kind =? 'vec' {return fact_unmodeled(@s n 'unsupported')}
             let element=fact_keys_element(@s base fact_project(@s base index true CaptureWord(types.ptr[t].elem)))
             fact_table_read(@s CaptureWord(nodes.ptr[n].a) element)
             if fact_array_contracts {fact_array_element(@s base element)}

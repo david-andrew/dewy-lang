@@ -54,7 +54,7 @@ from p"refine_metadata.dewy" import (representation_type)
 from p"refine_ops.dewy" import (total_dict_keys)
 from p"refinement_types.dewy" import (FACT_JOIN_TOMB FACT_MIN FactBound RefAtom RefTerm)
 from p"types.dewy" import (T_BOOL T_MATH_INT T_NEVER T_U64 fields is_int prune struct_targ structs telem tkind types)
-from p"type_ops.dewy" import (dt dt_named type_str zonk)
+from p"type_ops.dewy" import (dt dt_named indexed_len type_str zonk)
 from p"util.dewy" import (err_held_on err_notes errors_only files intern name_of pos_file pos_in_lib pos_off)
 from p"source_queries.dewy" import (line_col pos_str)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -1727,11 +1727,14 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     let shown_index=if index_node >=? 0 {index_node} else {WitWord(nodes.ptr[n].b)}
     let i=wit_side(index shown_index)
     let zero=WitSide(fact_constant(@s 0) 0 "0" false true)
-    let size_text=if base not=? "" {"{base}.length"} else {""}
-    let size=WitSide(length a size_text true)
+    # (a vector has a number of components and no `.length` or `.get`)
+    let components=if tkind(prune(representation_type(ntype(a)))) =? 'vec' {indexed_len(representation_type(ntype(a)))} else {-1}
+    let size_text=if components >=? 0 {"{components}"} else if base not=? "" {"{base}.length"} else {""}
+    let size=if components >=? 0 {WitSide(length 0 size_text false true)} else {WitSide(length a size_text true)}
+    if components >=? 0 {get=false}
     let upper_op=if inclusive {Tok.le} else {Tok.lt}
     # (what the index needs, as a guard would say it: `xs.length >? i`, `i >=? 0`)
-    let upper=wit_relation_text(upper_op i size)
+    let upper=if components >=? 0 and i.text not=? "" {"{i.text} {wit_op(upper_op)} {size_text}"} else {wit_relation_text(upper_op i size)}
     let lower=wit_relation_text('ge' i zero)
     let relation=upper
     if lo =? 0 {relation=lower}
@@ -1778,11 +1781,11 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     # A callback used as the position runs once. Calling it again in a guard
     # could return another index or change the very length we just checked.
     let repair=""
-    if base_node <? 0 and wit_evaluates_call(a) and base not=? "" and i.text not=? "" {
+    if base_node <? 0 and components <? 0 and wit_evaluates_call(a) and base not=? "" and i.text not=? "" {
         repair="evaluate the receiver first with `let items = {base}`, then `let pos = {i.text}`; use `items[pos]` inside `if 0 <=? pos <? items.length`"
     } else if wit_evaluates_call(i.node) and i.text not=? "" and base not=? "" {
         let upper=if inclusive {"<=?"} else {"<?"}
-        repair="evaluate the position once with `let pos = {i.text}`, then use `pos` in this operation inside `if 0 <=? pos {upper} {base}.length`"
+        repair="evaluate the position once with `let pos = {i.text}`, then use `pos` in this operation inside `if 0 <=? pos {upper} {size_text}`"
     }
     let b=fact_bound(s index)
     let parameter=wit_index_parameter(shown_index)
@@ -1813,7 +1816,7 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     if get and not update and base not=? "" and i.text not=? "" and wit_offset_guard(n parameter a) {
         let guard="0 <=? {i.text} <? {base}.length and {base}[{i.text}] >=? 0"
         err_notes.push([(-1) "help: callers must supply a valid index and a nonnegative offset. Check both here by starting the predicate with `{guard} and …`"])
-    } else {wit_index_parameter_help(parameter a lo not=? 1 escaped and hi not=? 1 inclusive true)}
+    } else if components <? 0 {wit_index_parameter_help(parameter a lo not=? 1 escaped and hi not=? 1 inclusive true)}
     if i.literal and lo =? 1 and hi not=? 1 and not inclusive and not hidden and not positions {wit_length_parameter_help(a i.text)}
     if dir_defer(n headline true) {return}
     wit_fail(nodes.ptr[n].pos headline)

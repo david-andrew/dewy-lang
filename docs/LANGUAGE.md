@@ -4173,6 +4173,8 @@ the other is NaN. Floating `abs(-0.0)` returns positive zero.
 A `vec2`, `vec3` or `vec4` has its magnitude as the method `v.norm`;
 `v.norm(p=1)` is the p-norm (`p` at least 1; shaders have only the default
 `p = 2`). `.length` always means element count, so a vector has none.
+`v[i]` is the component at position `i`, and `m[i]` a `mat4`'s column; the position is
+proven in bounds as an array's is, `0 <=? i <? 3` for a `vec3` and `0 <=? i <? 4` for a `mat4`.
 
 A math function of `float32` values returns a `float32` and computes in `float32`, as
 `float32` arithmetic does (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`,
