@@ -313,6 +313,48 @@ main = () => {
 }
 '''
 
+# A `lazy` generator keeps the arrays its names had when it was made: a loop that also writes them
+# copies first (compiler/lower_uniqueness.dewy, facts_index_proofs.dewy).
+PROGRAMS += r'''
+### generator-snapshot-in-loop = [1 2 3] / [0 2 3] / [0 9 3]
+main = () => {
+    let k = 1
+    let xs = [k 2 3]
+    loop i in [0..3) {
+        let g = lazy (xs... 7)
+        xs[i] = i * 9
+        let ys:array<int> = []
+        loop x in g {if x not=? 7 {ys.push(x)}}
+        printl("{ys}")
+    }
+}
+### generator-snapshot-of-place = [1 2 3] / [1 2 9] / [1 9 9]
+main = () => {
+    let k = 1
+    let xs = [k 2 3]
+    let n = 2
+    loop n >=? 0 {
+        let p = @xs
+        let g = lazy (p... 7)
+        if n <? xs.length {xs[n] = 9}
+        let ys:array<int> = []
+        loop x in g {if x not=? 7 {ys.push(x)}}
+        printl("{ys}")
+        n -= 1
+    }
+}
+### generator-snapshot-before-loop = [1 2 3] [0 9 18]
+main = () => {
+    let k = 1
+    let xs = [k 2 3]
+    let g = lazy (xs... 7)
+    loop i in [0..3) {xs[i] = i * 9}
+    let ys:array<int> = []
+    loop x in g {if x not=? 7 {ys.push(x)}}
+    printl("{ys} {xs}")
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

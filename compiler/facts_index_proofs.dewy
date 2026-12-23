@@ -28,7 +28,7 @@ from p"ast.dewy" import (NF_MUT)
 from p"facts.dewy" import (FactStorage fact_storage_cache)
 from p"isolation_ops.dewy" import (ambient_storage_stable isolation_children isolation_node_children isolation_intrinsic)
 from p"lower.dewy" import (fp_bases fp_calls fp_escape fp_kill fp_lambda fp_written)
-from p"lower_analysis.dewy" import (checked_call_mutmask lpath_key raw_view)
+from p"lower_analysis.dewy" import (checked_call_mutmask lpath_intern lpath_key raw_view)
 from p"node_store.dewy" import (node_list2 node_nlist2 node_op)
 
 IndexWord:type=int64<overflow='wrap'>
@@ -977,6 +977,16 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
         <'lambda'> => {
             if not fp_calls and not ambient_storage_stable(n) {fp_calls=true}
             fp_lambda=true
+            return
+        }
+        <'lazy_'> => {
+            # (its generator keeps a value of each name its body uses)
+            if not fp_calls and not ambient_storage_stable(n) {fp_calls=true}
+            loop cap in fns.ptr[StorageWord(nodes.ptr[n].sym)].caps {
+                let l=StorageWord(cap.outer)
+                if StorageWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias >? 0 {fact_storage_scan(StorageWord(locals.ptr[l].alias) 0)}
+                else {fp_escape.push(lpath_intern(0 l * 2))}
+            }
             return
         }
         <'addr'> => {

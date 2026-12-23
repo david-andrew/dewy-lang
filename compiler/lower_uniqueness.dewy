@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"ast.dewy" import (nodes nkids nkids2 kid kid2)
 from p"callback_ops.dewy" import (callback_field_target)
-from p"check.dewy" import (locals LF_ALIAS LF_ELEMALIAS)
+from p"check.dewy" import (fns locals LF_ALIAS LF_ELEMALIAS)
 from p"expr.dewy" import (IN)
 from p"isolation_ops.dewy" import (isolation_children isolation_node_children isolation_intrinsic ambient_sharing_stable instance_isolated)
 # Node.aux retains its existing symbol-kind encoding (local 1, global 2).
@@ -167,6 +167,15 @@ uq_scan=(n:UQWord ctx:UQWord):>void=>$unsafe {
             loop i in [1..nkids(n)) {uq_scan(kid(n i) 0)}
             return
         }
+    }
+    if k =? 'lazy_' {
+        # (its generator keeps a value of each name its body uses)
+        loop cap in fns.ptr[UQWord(nodes.ptr[n].sym)].caps {
+            let l=UQWord(cap.outer)
+            if UQWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias >? 0 {uq_scan(UQWord(locals.ptr[l].alias) 0)}
+            else {uq_escaped.push(l)}
+        }
+        return
     }
     if mask & 1 not=? 0 {uq_scan(UQWord(nodes.ptr[n].a) 0)}
     if mask & 2 not=? 0 {uq_scan(UQWord(nodes.ptr[n].b) 0)}
