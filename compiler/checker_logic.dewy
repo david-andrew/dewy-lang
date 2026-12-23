@@ -3,9 +3,9 @@ from p"coerce_expression.dewy" import (coerce)
 from p"path_narrowing.dewy" import (narrow_by)
 from p"checker_scope_symbols.dewy" import (scope_reset)
 
-from p"node_store.dewy" import (Node node_with_op)
+from p"node_store.dewy" import (Node node_op node_with_op)
 from p"checker_types.dewy" import TypeInfo
-from p"checker_state.dewy" import CheckerScope
+from p"checker_state.dewy" import (CheckerScope psite_move)
 from p"type_inference.dewy" import tu_prune
 from p"checker_coerce.dewy" import cq_settled
 from p"checker_expr.dewy" import check_expr
@@ -25,7 +25,24 @@ xg_check=(n:XGWord expected:XGWord ex:XGWord):>CheckerLogicResult=>$unsafe {
     let k=nodes.ptr[n].kind
     let h:XGWord=0
     if ex not=? 0 and types.ptr[tu_prune(ex)].kind =? 'int_' {h=ex}
+    # (`a not=? b` reads as `not (a =? b)`, both at the operator: a record's `__ne__` answers it
+    # whole; NF_NOT_EQUAL is 32768)
+    let not_equal=false
+    if k =? 'not_' {
+        let eq=XGWord(nodes.ptr[n].a)
+        if nodes.ptr[eq].kind =? 'binary' and node_op(nodes.ptr[eq].op_ext) =? 69 and nodes.ptr[eq].pos =? nodes.ptr[n].pos {
+            nodes[eq].flags=nodes.ptr[eq].flags | 32768
+            not_equal=true
+        }
+    }
     let ta=tu_prune(check_expr(XGWord(nodes.ptr[n].a) h))
+    if not_equal and nodes.ptr[last_checked].kind =? 'call' and nodes.ptr[last_checked].flags & 32768 not=? 0 {
+        let call=last_checked
+        nodes[n]=nodes[call]
+        psite_move(call n)
+        last_checked=n
+        return [type=T_BOOL bypass=true]
+    }
     nodes[n].a=int32<overflow='wrap'>(last_checked)
     let tk=types.ptr[tu_prune(ta)].kind
     if tk =? 'struct_' or tk =? 'tuple' or (tk =? 'enum_' and not simple_enum(ta)) {
