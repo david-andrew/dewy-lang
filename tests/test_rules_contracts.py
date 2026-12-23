@@ -371,6 +371,34 @@ for arm, other in ('none', 'none'), ('string', '"a"'):
             ACCEPTED[f'unbound_{arm}_{name}'] = UNBOUND % (arm, arm, other, lines, '2'), '6\n'
     ACCEPTED[f'unbound_{arm}_compared'] = UNBOUND % (arm, arm, other, 'let u = r.un\n    if u =? -1 or u =? k {return 7}', '2'), '5\n'
 
+# 18. What a function named `contains` needs of its arguments, passed on to its callers, was not
+# checked at a call: `3 in? v` read an empty array's first element.
+CONTAINS = """V:type = [xs:array<int64>]
+contains = (v:V b:int64):>bool => v.xs[0] =? b
+main = () => {
+    let v = V[[]]
+    %s
+}
+"""
+for name, call in {
+    'in': 'printl(3 in? v)', 'not_in': 'printl(3 not in? v)', 'test': 'if 3 in? v {printl(1)}', 'call': 'printl(contains(v 3))',
+    'method': 'printl(v.contains(3))',
+}.items():
+    REJECTED[f'contains_{name}'] = CONTAINS % call
+REJECTED['contains_divisor'] = """V:type = [n:int64]
+contains = (v:V b:int64):>bool => 10 // b =? v.n
+main = () => {printl(0 in? V[3])}
+"""
+ACCEPTED['contains'] = """V:type = [n:int64]
+contains = (v:V b:int64):>bool => 10 // b =? v.n
+main = () => {
+    let v = V[5]
+    printl(2 in? v)
+    let k = 3
+    if k in? v {printl(k)}
+}
+""", 'true\n'
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     program = tmp_path / 'main.dewy'

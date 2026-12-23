@@ -4948,6 +4948,13 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     fact_sum_operand=sum_operand
     fact_route_call=outer_call
     if wi_fact_calls.length >? 0 and wi_fact_calls.has(n) {wi_fact_check(n values @s)}
+    # (what the callee's body needs of its arguments, before any reading of the call that returns)
+    if fact_preconds.length >? 0 and not lib_sp and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) {
+        let pc=fact_precond_callee_of(n)
+        if pc >? 0 {fact_precond_check_call(n pc @s values)}
+    }
+    if fact_panic_probe =? n and fact_speculating =? 0 {fact_panic_probe_call(n @s values)}
+    if fact_soft_probe.length >? 0 and fact_speculating =? 0 and fact_soft_probe.has(n) {fact_soft_probe_call(n @s values)}
     # (`h in? c` by c's `contains`: a membership atom, facts_membership)
     if values.length =? 2 and aux =? 0 and nodes.ptr[n].sym >? 0 and ntype(n) =? T_BOOL and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) and mem_contains_fn(CaptureWord(nodes.ptr[n].sym)) {
         let member=mem_capture(n @s values CaptureWord(nodes.ptr[n].sym))
@@ -4974,12 +4981,6 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
     }
     if aux =? 2 {return fc_call_struct_ctor(n @s values)}
-    if fact_preconds.length >? 0 and not lib_sp and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) {
-        let pc=fact_precond_callee_of(n)
-        if pc >? 0 {fact_precond_check_call(n pc @s values)}
-    }
-    if fact_panic_probe =? n and fact_speculating =? 0 {fact_panic_probe_call(n @s values)}
-    if fact_soft_probe.length >? 0 and fact_speculating =? 0 and fact_soft_probe.has(n) {fact_soft_probe_call(n @s values)}
     if not lib_sp and ntype(n) =? T_BOOL {
         let pred_callee=fact_predicate_callee(n)
         if pred_callee >? 0 {
