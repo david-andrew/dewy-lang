@@ -1,6 +1,7 @@
 $runtime_checks
 from p"iterable_parameters.dewy" import (iterable_mark iterable_end)
 from p"coercion_queries.dewy" import (can_coerce)
+from p"union_conversion_nodes.dewy" import (union_target)
 from p"format_word_observations.dewy" import (format_word_finish)
 from p"call_lookup_context.dewy" import (decl_in_prelude)
 from p"map_entry_places.dewy" import (is_map_entries_type)
@@ -306,10 +307,17 @@ narrow_invalidate=(l:ThinWord):>void=>$unsafe {
 narrow_merge=(changed:array<int64>):>void=>{
     loop l in changed {narrow_invalidate(l)}
 }
+# Whether name l, known to hold one member, still holds it once its place is given rhs (of
+# type rt): a union takes the value as the member it takes anywhere, not as the one l is
+# known to hold (`x = 1` makes a `float64` in `int64 | float64` an `int64`).
 narrow_store_keeps=(l:ThinWord rhs:ThinWord rt:ThinWord):>bool=>$unsafe {
     let al=ThinWord(locals.ptr[l].alias)
-    let in_place=nodes.ptr[al].kind not=? 'conv' and nodes.ptr[al].kind not=? 'if_'
-    in_place and not is_union(rt) and types.ptr[rt].kind not=? 'opt' and can_coerce(rhs rt ThinWord(locals.ptr[l].type))
+    let kind=nodes.ptr[al].kind
+    if kind =? 'conv' or kind =? 'if_' or is_union(rt) or types.ptr[rt].kind =? 'opt' {return false}
+    if not can_coerce(rhs rt ThinWord(locals.ptr[l].type)) {return false}
+    if kind not=? 'narrow' {return true}
+    let whole=prune(ntype(ThinWord(nodes.ptr[al].a)))
+    not is_union(whole) or union_target(rhs rt whole) =? ThinWord(nodes.ptr[al].aux)
 }
 # Reads that cannot run user code or change the place being updated. Checked
 # custom indexing is a call and deliberately does not qualify.
