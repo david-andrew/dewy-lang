@@ -974,6 +974,15 @@ rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:
             else if bc_gen and cd_gen and decl_in_prelude(bc.decl) =? decl_in_prelude(cd.decl) and generic_specificity(cd) >? generic_specificity(bc) {best=ci}
         }
     }
+    # (`f(1 2)` with `(x:int64 y:int64)` beside `(...xs:array<int64>)`: a function written for the
+    # count is chosen over a rest parameter, unless it takes a narrowing, 20)
+    if rest_bundles.length >? 0 and decl_has_rest(cands.ptr[best].decl) and not decl_in_prelude(cands.ptr[best].decl) {
+        let exact:CRWord=-1
+        loop ci in [0..cands.length) and cd in cands {
+            if cd.cost <? 20 and not decl_has_rest(cd.decl) and (exact <? 0 or cd.cost <? cands.ptr[exact].cost) {exact=ci}
+        }
+        if exact >=? 0 {best=exact}
+    }
     # (`_:200` beside `code:int`, `'loud'` beside `string`: a tie the narrower member settles,
     # overload_diagnostics cand_narrower, D63)
     if rational_decl(cands.ptr[best].decl) {}
