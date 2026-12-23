@@ -3,6 +3,7 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.dewy" import (NF_INCLUSIVE has_flag nodes)
+from p"checker_tokens.dewy" import (Tok)
 from p"check.dewy" import (LF_ALIAS LF_ASSIGNED LF_MUTPARAM fns locals)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"exact.dewy" import (exact_ranges)
@@ -11,7 +12,7 @@ from p"expr.dewy" import (CV)
 from p"glsl.dewy" import (gl_done gl_param_copies gl_stage sl_exact_defs sl_proved)
 from p"glsl_emit.dewy" import (gl_elem_type gl_name)
 from p"types.dewy" import (T_MATH_INT prune types)
-from p"type_ops.dewy" import (dt)
+from p"type_ops.dewy" import (dt int_policy)
 from p"util.dewy" import (name_of)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_op)
@@ -90,6 +91,11 @@ sl_word_check=(e:GlslWord):>void=>$unsafe {
         gl_err(pos "this exact `int` is not proven to fit in 32 bits, all a shader holds: give it a width, `int32(...)`, or bound it (a counting loop over literals is)")
     }
     if types.ptr[t].kind not=? 'int_' {return}
+    if int_policy(t) =? 2 {
+        if k =? 'binary' {sl_saturate_check(t cx_token_values.ptr[GlslWord(node_op(nodes.ptr[e].op_ext))] pos)}
+        if k =? 'unary' and cx_token_values.ptr[GlslWord(node_op(nodes.ptr[e].op_ext))] =? 'minus' {sl_saturate_check(t 'minus' pos)}
+        if k =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.saturate_int)) {sl_saturate_err(t pos)}
+    }
     if k =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.fixed_store)) {
         # (the facts proved the stored value fits t, a 64-bit one within its 32-bit word: exact_fact_store)
         gl_store_check(e t)
@@ -97,13 +103,32 @@ sl_word_check=(e:GlslWord):>void=>$unsafe {
         return
     }
     # (Jo's library shaders hold its `int` words in 32 bits by design)
-    if types.ptr[t].bits <=? 32 or not dewy_at(pos) {return}
+    if types.ptr[t].bits <=? 32 or not dewy_at(pos) {
+        # (a literal converted to a 32-bit type keeps its low 32 bits: exact)
+        if k =? 'conv' and nodes.ptr[GlslWord(nodes.ptr[e].a)].kind =? 'int_lit' {sl_proved[GlslWord(nodes.ptr[e].a)]=true}
+        return
+    }
+    # (3000000000 in a signed word is negative: `a <? 3000000000` would answer the opposite)
+    if k =? 'int_lit' and types.ptr[t].sign and nodes.ptr[e].ival >? 2147483647 and nodes.ptr[e].ival <=? 4294967295 {gl_err(pos "a shader holds {dt(t)} values in 32-bit words, and {nodes.ptr[e].ival} does not fit in one (at most 2147483647): compare or compute in `uint32`, or do it on the CPU")}
     let wide=k =? 'binary' or k =? 'unary'
     if k =? 'conv' {
         let from_=sl_type(ntype(GlslWord(nodes.ptr[e].a)))
         wide=types.ptr[t].sign and types.ptr[from_].kind =? 'int_' and not types.ptr[from_].sign and types.ptr[from_].bits >=? 32
     }
     if wide and sl_exact_range(e).length =? 0 {gl_err(pos "a shader holds {dt(t)} values in 32-bit words, and this one is not proven to fit in one: bound its operands with a guard (`if x <? 1000`), or compute it in `int32`")}
+}
+# x += y on a saturating integer x (assignment s). O(1).
+sl_assign_check=(s:GlslWord):>void=>$unsafe {
+    sl_saturate_check(sl_type(ntype(GlslWord(nodes.ptr[s].a))) cx_token_values.ptr[GlslWord(node_op(nodes.ptr[s].op_ext))] nodes.ptr[s].pos)
+}
+# Arithmetic that stops at the type's ends (`overflow='saturate'`): shader words wrap. `op` is the
+# operation, or a compound assignment's token. O(1).
+sl_saturate_check=(t:GlslWord op:Tok pos:GlslWord):>void=>{
+    if int_policy(t) not=? 2 {return}
+    if op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'shl' or op =? 'pluseq' or op =? 'minuseq' or op =? 'stareq' or op =? 'shleq' {sl_saturate_err(t pos)}
+}
+sl_saturate_err=(t:GlslWord pos:GlslWord):>void=>{
+    gl_err(pos "saturating arithmetic ({dt(t)}) is not available in shaders, whose integers wrap: bound the operands (`clamp`, or a guard) and use a plain integer type, or compute it on the CPU")
 }
 # the words under a proven store: its arithmetic, down to its operands
 sl_prove=(e:GlslWord):>void=>$unsafe {

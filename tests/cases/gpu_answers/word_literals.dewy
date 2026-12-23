@@ -1,0 +1,28 @@
+# A shader's integers are 32-bit words: a literal above int32.max keeps its value in a uint32, a float
+# or a conversion that wraps. (One compared with a signed number is refused: test_gpu_answers.)
+$runtime_checks
+W:type=int32<overflow='wrap'>
+U:type=uint32<overflow='wrap'>
+P:type=[xs:GpuBuffer<W> out:GpuBuffer<W>]
+
+f=(x:W):>W=>{
+    let r:W=0
+    if U(x) <? 3000000000 {r+=1}
+    if 3000000000 >? U(x) {r+=2}
+    if U(x) =? 4294967295 {r+=4}
+    r+=W(3000000000) xor x
+    r+=x*W(2654435761)
+    if float32(x)*2.0 <? 3000000000 {r+=8}
+    return r
+}
+k=(id:int64 u:P):>void=>{
+    if id <? 0 or id >=? u.xs.length or id >=? u.out.length {return}
+    u.out[id]=f(u.xs[id])
+}
+main=()=>{
+    let xs:array<W>=[0 1 -1 -2147483648 2147483647 -1294967296 -1294967297]
+    let out=gpu_buffer<W>(7)
+    dispatch(compute(@k) 7 P(gpu_buffer(xs) out))
+    printl(cpu(out))
+    printl(flatten(cpu(f.(gpu(xs)))))
+}

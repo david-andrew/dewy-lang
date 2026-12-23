@@ -1,8 +1,8 @@
 """GPU functions give the CPU's answers (tests/cases/gpu_answers) on Vulkan, OpenGL ES and the CPU
 fallback: a loop's end computed once, a place lent with `@` found once and before the call, a variable
-read before a call that changes it, and shifts by the width or more.
+read before a call that changes it, shifts by the width or more, and literals above int32.max.
 
-The translators are compiler/spirv_stmts.dewy, spirv_emit.dewy, glsl_stmts.dewy, glsl_emit.dewy,
+The translators are compiler/glsl_ops.dewy, spirv_stmts.dewy, spirv_emit.dewy, glsl_stmts.dewy, glsl_emit.dewy,
 msl_stmts.dewy and msl_emit.dewy; Metal's text is only read here, since running it needs Apple hardware."""
 import re
 import shutil
@@ -35,6 +35,33 @@ def test_answers_on_every_driver(compiler, tmp_path, case):  # noqa: F811
         ran = subprocess.run(on_cores([binary], 1), env=dict(_env(), **profile), capture_output=True, text=True,
                              timeout=patience(60))
         assert ran.returncode == 0 and ran.stdout == expected, f'{name}\n{ran.stdout}{ran.stderr}'
+
+
+REFUSED = {
+    'literal': ('if a <? 3000000000 {return 1}', '3000000000 does not fit in one'),
+    'local': ('let big:int64=3000000000; if a <? big {return 1}', '3000000000 does not fit in one'),
+    'plus': ('return int32(S(a)+S(b))', 'saturating arithmetic'),
+    'negate': ('return int32(-S(a))', 'saturating arithmetic'),
+    'shift': ('return int32(S(a)<<3)', 'saturating arithmetic'),
+    'compound': ("let s=S(a); s+=5; return int32(s)", 'saturating arithmetic'),
+    'narrow': ("return int32(int8<overflow='saturate'>(a))", 'saturating arithmetic'),
+}
+
+
+@pytest.mark.parametrize('name', REFUSED)
+def test_what_shader_words_cannot_answer_is_refused(compiler, tmp_path, name):  # noqa: F811
+    """Shader words are 32 bits and wrap: a comparison with a larger number, and saturating arithmetic,
+    gave other answers than the CPU."""
+    body, message = REFUSED[name]
+    source = tmp_path / 'refused.dewy'
+    source.write_text(f"""W:type=int32<overflow='wrap'>
+S:type=int32<overflow='saturate'>
+f=(a:W b:W):>int32=>{{ {body}; return 0 }}
+main=()=>{{ printl(flatten(cpu(f.(gpu([W(1) W(2)]) gpu([W(3) W(4)]))))) }}
+""")
+    built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'program'], env=_env(), capture_output=True,
+                           text=True, timeout=patience(120))
+    assert built.returncode != 0 and message in built.stderr, built.stdout + built.stderr
 
 
 def metal(compiler, tmp_path, source):
