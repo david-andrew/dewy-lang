@@ -211,6 +211,12 @@ effect_index_build=(kind:SiteWord):>void=>$unsafe {
         let k=nq[0].kind
         if k =? 'vardecl' {
             if (SiteWord(nq[0].flags) & NF_GLOBAL) =? 0 and nq[0].sym >? 0 {key=SiteWord(nq[0].sym)}
+        } else if k =? 'assign' and nodes.ptr[SiteWord(nq[0].a)].kind =? 'tuple' {
+            # (an unpacking's site for each name it writes is the name's own node)
+            loop part in effect_unpacked(SiteWord(nq[0].a)) {effect_index_link(kind SiteWord(nodes.ptr[part].sym) part)}
+            hp=effect_ix_heads.ptr[kind].ptr
+            tp=effect_ix_tails.ptr[kind].ptr
+            hlen=effect_ix_heads.ptr[kind].length
         } else if k =? 'assign' {
             if kind =? 0 {
                 key=effect_write_root(q)
@@ -236,6 +242,15 @@ effect_index_build=(kind:SiteWord):>void=>$unsafe {
     }
     effect_ix_built.ptr[kind] = clen;
 }
+# The names of locals an unpacking writes, `[f [g _]] = ...`: O(its names).
+effect_unpacked=(target:SiteWord):>array<int64>=>$unsafe {
+    if nodes.ptr[target].kind =? 'ident' and nodes.ptr[target].aux =? int32(1) {return [target]}
+    let out:array<int64>=[]
+    if nodes.ptr[target].kind =? 'tuple' {
+        loop j in [0..nkids(target)) {out.extend(effect_unpacked(kid(target j)))}
+    }
+    out
+}
 effect_index_link=(kind:SiteWord key:SiteWord q:SiteWord):>void=>$unsafe {
     if key <=? 0 {return}
     if key >=? effect_ix_heads.ptr[kind].length {
@@ -248,7 +263,8 @@ effect_index_link=(kind:SiteWord key:SiteWord q:SiteWord):>void=>$unsafe {
     effect_ix_next.ptr[kind].ptr[q] = 0;
     effect_ix_tails.ptr[kind].ptr[key] = q;
 }
-# Candidate nodes in ascending order; callers still test each one in full.
+# Candidate nodes in ascending order; callers still test each one in full. A write by an
+# unpacking (`[f g] = [g f]`) is the name written, an 'ident' node: its value is not known.
 # While checking is open, nodes change in place: scan them all.
 effect_sites=(kind:SiteWord key:SiteWord):>array<int64>=>$unsafe {
     let out:array<int64>=[]
@@ -266,7 +282,10 @@ effect_sites=(kind:SiteWord key:SiteWord):>array<int64>=>$unsafe {
         }
         loop q in [1..nodes.length) {
             let k=nodes.ptr[q].kind
-            if (k =? 'vardecl' or k =? 'assign' or k =? 'intrinsic') and effect_site_key(kind q) =? key {out.push(q);}
+            if k =? 'assign' and nodes.ptr[SiteWord(nodes.ptr[q].a)].kind =? 'tuple' {
+                loop part in effect_unpacked(SiteWord(nodes.ptr[q].a)) {if SiteWord(nodes.ptr[part].sym) =? key {out.push(part)}}
+            }
+            else if (k =? 'vardecl' or k =? 'assign' or k =? 'intrinsic') and effect_site_key(kind q) =? key {out.push(q);}
         }
         return out
     }

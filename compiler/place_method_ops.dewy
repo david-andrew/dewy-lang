@@ -334,6 +334,16 @@ place_route_base=(n0:PlaceWord):>PlaceWord=>$unsafe {
     if nodes.ptr[n].kind not=? 'ident' {return 0}
     PlaceWord(nodes.ptr[n].name)
 }
+# Whether an assignment to target replaces the variable root whole, alone or as one of the
+# names of an unpacking, `[root other] = [other root]`.
+place_replaces=(target:PlaceWord root:PlaceWord):>bool=>$unsafe {
+    if nodes.ptr[target].kind =? 'ident' {return PlaceWord(nodes.ptr[target].name) =? root}
+    if nodes.ptr[target].kind not=? 'tuple' {return false}
+    loop part in kids(target) {
+        if part >? 0 and place_replaces(part root) {return true}
+    }
+    false
+}
 place_scan=(n:PlaceWord name:PlaceWord root:PlaceWord arg:bool closure:bool):>void=>$unsafe {
     if n =? 0 {return}
     let k=nodes.ptr[n].kind
@@ -347,7 +357,7 @@ place_scan=(n:PlaceWord name:PlaceWord root:PlaceWord arg:bool closure:bool):>vo
     if root not=? 0 and has_flag(n NF_AT) and nodes.ptr[n].kind =? 'ident' and PlaceWord(nodes.ptr[n].name) =? root {
         fatal(nodes.ptr[n].pos "'{name_of(root)}' lends the place '{nm}' until its last use: it cannot be passed whole as a place before then")
     }
-    if root not=? 0 and k =? 'assign' and nodes.ptr[PlaceWord(nodes.ptr[n].a)].kind =? 'ident' and PlaceWord(nodes.ptr[PlaceWord(nodes.ptr[n].a)].name) =? root {
+    if root not=? 0 and k =? 'assign' and place_replaces(PlaceWord(nodes.ptr[n].a) root) {
         fatal(nodes.ptr[n].pos "'{name_of(root)}' lends the place '{nm}' until its last use: it cannot be replaced before then")
     }
     # (taking a second place by `let` from the same object is re-acquiring it; `match @(x.try_lock())`

@@ -1,0 +1,210 @@
+"""Rules about storage: a value keeps its contents and its blocks while any name holds it,
+whatever is written, moved or freed through another. Each section is a program with the lines
+it prints (`=`), or a part of the message that refuses it (`!`)."""
+import re
+import subprocess
+
+import pytest
+
+from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
+
+PROGRAMS = ''
+
+# An unpacking, `[a b] = [b a]`, writes each name in it: a name that shares one's old storage
+# keeps its own reference (compiler/lower_analysis.dewy), in place or through a call.
+PROGRAMS += r'''
+### unpack-string = a1 b1 a1 / a1x b1 a1
+main = () => {
+    let k = 1
+    let a = "a{k}"
+    let keep = a
+    let b = "b{k}"
+    [b a] = [a b]
+    printl("{b} {a} {keep}")
+    b = "{b}x"
+    printl("{b} {a} {keep}")
+}
+### unpack-moved = a1
+main = () => {
+    let k = 1
+    let a = "a{k}"
+    let keep = a
+    let b = "b{k}"
+    [b a] = [a b]
+    b = {let t = b; t = "{t}x"; t}
+    printl("{keep}")
+}
+### unpack-array = ["a"] ["b" "x"] ["a" "y"]
+main = () => {
+    let a = ["a"]
+    let keep = a
+    let b = ["b"]
+    [a b] = [b a]
+    a.push("x")
+    b.push("y")
+    printl("{keep} {a} {b}")
+}
+### unpack-nested = b1x c1 a1y a1
+main = () => {
+    let k = 1
+    let a = "a{k}"
+    let b = "b{k}"
+    let c = "c{k}"
+    let keep = a
+    [[a b] c] = [[b c] a]
+    a = "{a}x"
+    c = "{c}y"
+    printl("{a} {b} {c} {keep}")
+}
+### unpack-dict = ["a" -> ["1"]] ["b" -> ["2"]] ["a" -> ["9"]]
+main = () => {
+    let m = ["a"->["1"]]
+    let n = ["b"->["2"]]
+    let keep = m
+    [m n] = [n m]
+    n["a"] = ["9"]
+    printl("{keep} {m} {n}")
+}
+### unpack-captured = ["a"] ["a" "x"] ["b" "x"]
+main = () => {
+    let a = ["a"]
+    let b = ["b"]
+    let keep = a
+    let flip = ($capture @a $capture @b) => { [a b] = [b a]; a.push("x") }
+    flip()
+    flip()
+    printl("{keep} {a} {b}")
+}
+### unpack-place = ["a"] / ["c" "n"] ["a" "m"] ["a"]
+flip = (@a:array<string> @b:array<string>) => {
+    let keep = a
+    [a b] = [b a]
+    a.push("n")
+    b.push("m")
+    printl("{keep}")
+}
+main = () => {
+    let a = ["a"]
+    let b = ["c"]
+    let c = a
+    flip(@a @b)
+    printl("{a} {b} {c}")
+}
+### unpack-global = ax b1 ax21 b12
+let s = "a"
+let t = "b"
+flip = () => { [s t] = ["{t}1" "{s}2"] }
+main = () => {
+    s = "{s}x"
+    let k = s
+    flip()
+    let m = s
+    flip()
+    printl("{k} {m} {s} {t}")
+}
+### unpack-global-lent = ["a" "z2"] / ["c" "r"] ["a" "z2" "q"]
+let xs = ["a"]
+let ys = ["c"]
+flip = () => { [xs ys] = [ys xs] }
+show = (v:array<string>) => {
+    flip()
+    ys.push("q")
+    xs.push("r")
+    printl("{v}")
+}
+main = () => {
+    let k = "z{xs.length + 1}"
+    xs.push(k)
+    show(xs)
+    printl("{xs} {ys}")
+}
+'''
+
+# It also replaces a variable a place is lent from (compiler/place_method_ops.dewy), and the
+# function a name stands for, whose effects a contract bounds (compiler/effect_sites.dewy,
+# effect_sources.dewy, effect_scan.dewy).
+PROGRAMS += r'''
+### unpack-lender ! 'acct' lends the place 'a' until its last use
+Held = type of [id:int64
+    $__drop__ = ():>void => { printl("drop") }
+]
+Account:type = [
+    balance:int64
+    lock = () :> @int64 => {
+        let guard = Held[1]
+        return @balance
+    }
+]
+main = () => {
+    let acct = Account[1]
+    let other = Account[2]
+    let a = @(acct.lock())
+    a += 1
+    [other acct] = [acct other]
+    a += 1
+    printl("{acct.balance} {other.balance}")
+}
+### unpack-function ! in call to takes
+let total:int64 = 0
+takes = (f:((y:int64):>int64 & no_effects) x:int64):>int64 & no_effects => f(x)
+main = () => {
+    let f = (y:int64):>int64 => y
+    let g = (y:int64):>int64 => {total += y; y}
+    [f g] = [@g @f]
+    printl("{takes(@f 5)} {total}")
+}
+### unpack-function-called = 6 50 / 50 6
+main = () => {
+    let f = (x:int64) => x + 1
+    let g = (x:int64) => x * 10
+    printl("{f(5)} {g(5)}")
+    [f g] = [@g @f]
+    printl("{f(5)} {g(5)}")
+}
+'''
+
+PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
+CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
+         for head, source in zip(PARTS[::2], PARTS[1::2])}
+assert len(CASES) * 2 == len(PARTS)
+BUILDS = {'default': ['build'], 'release': ['build', '--release'], 'checked': ['--internal-proof-check', 'build']}
+
+
+@pytest.mark.parametrize('name', CASES)
+def test_memory_rule(compiler, tmp_path, name):
+    kind, expected, source = CASES[name]
+    path = tmp_path / f'{name}.dewy'
+    path.write_text(source)
+    for mode, build in BUILDS.items():
+        out = tmp_path / mode
+        result = subprocess.run([str(compiler), *build, str(path), '-o', str(out)],
+                                capture_output=True, text=True, timeout=patience(60))
+        if kind == '!':
+            assert result.returncode != 0 and expected in result.stderr, result.stderr
+            return
+        assert result.returncode == 0, result.stderr
+        ran = subprocess.run([str(out)], capture_output=True, text=True, timeout=patience(20))
+        assert (ran.returncode, ran.stdout.splitlines()) == (0, expected.split(' / ')), (mode, ran.stderr)
+
+
+def test_unpacked_global_in_a_tick(compiler, tmp_path):
+    """compiler/lower_determinism.dewy: a rolled-back tick that swaps two globals is warned of both."""
+    path = tmp_path / 'tick.dewy'
+    path.write_text('''import netplay
+Pad:type = [dx:int64 = 0]
+World:type = [n:int64 = 0]
+let one:int64 = 1
+let two:int64 = 2
+step = (_world:World _pads:array<Pad>):>World => {
+    [one two] = [two one]
+    World[one]
+}
+main = () => {
+    let left = netplay.session(World[] @step players=2 me=0)
+    printl("{left.tick}")
+}
+''')
+    result = subprocess.run([str(compiler), 'check', str(path)], capture_output=True, text=True, timeout=patience(60))
+    assert result.returncode == 0, result.stderr
+    assert "changes the global 'one'" in result.stderr and "changes the global 'two'" in result.stderr, result.stderr

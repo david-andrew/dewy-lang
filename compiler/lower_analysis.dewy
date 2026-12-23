@@ -767,7 +767,14 @@ raw_view=(n:LAWord):>bool=>$unsafe {
     let fk=tkind(ntype(a))
     return (tk =? 'ptr' or tk =? 'int_') and (fk =? 'array' or fk =? 'str_')
 }
+# A target that unpacks, `[a b] = [b a]`, writes each name in it.
 write_overlaps=(target:LAWord root:LAWord place:LAWord):>bool=>$unsafe {
+    if target >? 0 and nodes.ptr[target].kind =? 'tuple' {
+        loop i in [0..nkids(target)) {
+            if write_overlaps(kid(target i) root place) {return true}
+        }
+        return false
+    }
     let w=place_var(target)
     return w not=? 0 and same_var(w root) and (place =? 0 or steps_overlap(place_steps(target) place_steps(place)))
 }
@@ -1080,6 +1087,10 @@ fw_add_call=(sym:LAWord @w:FnWrites):>void=>$unsafe {
     w.calls.push(sym)
 }
 fw_global=(n:LAWord @w:FnWrites):>void=>$unsafe {
+    if n >? 0 and nodes.ptr[n].kind =? 'tuple' {
+        loop i in [0..nkids(n)) {fw_global(kid(n i) @w)}
+        return
+    }
     let r=write_root(n)
     if r not=? 0 and nodes.ptr[r].aux =? int32(2) {fw_add_glob(LAWord(nodes.ptr[r].sym) @w)}
 }
@@ -1337,6 +1348,10 @@ fn_resizes_direct=(f:LAWord):>array<int64>=>$unsafe {
     return out
 }
 fr_root=(n:LAWord assigned:bool @out:array<int64>):>void=>$unsafe {
+    if n >? 0 and nodes.ptr[n].kind =? 'tuple' {
+        loop i in [0..nkids(n)) {fr_root(kid(n i) assigned @out)}
+        return
+    }
     let r=write_root(n)
     if r =? 0 or nodes.ptr[r].aux not=? int32(2) or assigned and not fr_has_array(ntype(n) 0) {return}
     let code=LAWord(nodes.ptr[r].sym) * 2 + (if fr_in_element(n) {1} else {0})
@@ -1540,13 +1555,22 @@ path_within=(p:LAWord k:LAWord):>bool=>$unsafe {
     }
     return false
 }
+lm_target_within=(target:LAWord key:LAWord):>bool=>$unsafe {
+    if nodes.ptr[target].kind =? 'tuple' {
+        loop i in [0..nkids(target)) {
+            if lm_target_within(kid(target i) key) {return true}
+        }
+        return false
+    }
+    let tk=lpath_key(target)
+    tk not=? 0 and path_within(key tk)
+}
 lm_change_at=(n:LAWord key:LAWord):>LAWord=>$unsafe {
     if n =? 0 {return 0}
     let k=nodes.ptr[n].kind
     if k =? 'lambda' or k =? 'lazy_' {return 0}
     if k =? 'assign' {
-        let tk=lpath_key(LAWord(nodes.ptr[n].a))
-        if tk not=? 0 and path_within(key tk) {return nodes.ptr[n].pos}
+        if lm_target_within(LAWord(nodes.ptr[n].a) key) {return nodes.ptr[n].pos}
     }
     if k =? 'intrinsic' and nkids(n) >? 0 {
         let id=nodes.ptr[n].aux as int64
