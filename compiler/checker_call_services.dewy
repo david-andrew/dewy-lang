@@ -1,7 +1,7 @@
 $runtime_checks
 from p"errors.dewy" import error_type
 from p"one_off_errors.dewy" import error_message_value
-from p"checker_call_queries.dewy" import (collect_fns collect_module collect_named)
+from p"checker_call_queries.dewy" import (cl_prelude_module collect_fns collect_module collect_named)
 from p"arithmetic_calls.dewy" import (dewy_arithmetic_call dewy_bit_call)
 from p"explicit_conversions.dewy" import (conversion)
 from p"struct_construction.dewy" import (struct_ctor)
@@ -41,7 +41,7 @@ from p"checks_thin_expr.dewy" import (call_search_name check_copy is_fn_type)
 from p"checks_call_errors.dewy" import (call_dispatch_error call_fixed_array_error call_type_member_error)
 from p"checks_builders.dewy" import (bc_field bc_ident release_call relocate_call take_call)
 from p"ast.dewy" import (NF_EXCL_FIRST NF_GENERIC NF_MUT NF_SQUOTE NF_CHECKED NF_JUXT NF_PRIVATE_COORD RANGE_EXHAUSTION add_flag has_flag id_chars id_find id_index_of id_rfind kid kids mk nkids nkids2 nodes set_kid set_list)
-from p"node_store.dewy" import (Node node_aux2)
+from p"node_store.dewy" import (node_mod Node node_aux2)
 from p"types.dewy" import (T_INT T_MATH_INT T_STR T_U64 fields is_int is_numeric prune structs tkind types)
 from p"type_ops.dewy" import (fixed_len get_struct_inst int_policy is_soa mk_array mk_fn mk_var policy_int simple_enum)
 from p"rational_types.dewy" import (bundled_word_rational_type)
@@ -56,7 +56,7 @@ from p"checks_thin.dewy" import (resolve_alias resolve_type)
 from p"dewy_method_ops.dewy" import (dewy_type_method)
 from p"exact_check_hooks.dewy" import (exact_int_result exact_type)
 from p"util.dewy" import (files intern name_of pos_file pos_in_lib)
-from p"checker_state.dewy" import (text_char_type_id)
+from p"checker_state.dewy" import (psite_move text_char_type_id)
 from p"checker_signature.dewy" import (fn_sig)
 from p"reflection.dewy" import (id_members reflect_active)
 from p"reflect_ops.dewy" import (members_array reflect_fields reflect_member reflect_members reflect_name)
@@ -150,6 +150,10 @@ cd_init_masks=():>void=>$unsafe {
     cd_mark_name(intern("hypot") uint16(2))
     cd_mark_name(ci(28 "abs") uint16(2))
     cd_mark_name(ci(46 "sign") uint16(2))
+    cd_mark_name(ci(50 "floor") uint16(2))
+    cd_mark_name(ci(51 "ceil") uint16(2))
+    cd_mark_name(ci(52 "trunc") uint16(2))
+    cd_mark_name(ci(65 "round") uint16(2))
     cd_mark_name(intern("popcount") uint16(2))
     cd_mark_name(intern("leading_zeros") uint16(2))
     cd_mark_name(intern("trailing_zeros") uint16(2))
@@ -683,6 +687,38 @@ call_own_sequence_fn=(name:CDWord):>bool=>$unsafe {
     }
     return false
 }
+# `floor`, `ceil`, `trunc` and `round` of an integer, the library's: the integer itself, with
+# its type and what is known of it (the family's float forms hold 53 bits of it). A call that
+# names a rule still goes to `round`, with the integer exact. 0: not one of those.
+round_whole=(n:CDWord name:CDWord args:array<int64>):>CDWord=>$unsafe {
+    if not dewy_at(nodes.ptr[n].pos) or bound_here(name) {return 0}
+    let bound=lookup(name)
+    if bound not=? 0 and syms.ptr[bound].kind not=? 'fns' {return 0}
+    let a=args.ptr[0]
+    if nodes.ptr[a].kind =? 'namedarg' {
+        if args.length >? 1 or name_of(CDWord(nodes.ptr[a].name)) not=? "x" {return 0}
+        a=CDWord(nodes.ptr[a].a)
+    }
+    if not has_flag(a NF_CHECKED) {
+        check_expr(a 0);
+        add_flag(a NF_CHECKED)
+    }
+    if types.ptr[representation_type(prune(ntype(a)))].kind not=? 'int_' {return 0}
+    let family:array<int64>=[]
+    collect_fns(name @family)
+    let home=cl_prelude_module(name)
+    loop d in family {
+        if not decl_in_prelude(d) and not rational_decl(d) and CDWord(node_mod(nodes.ptr[d].op_ext)) not=? home {return 0}
+    }
+    if args.length >? 1 {
+        if name =? ci(65 "round") {coerce(a T_MATH_INT);}
+        return 0
+    }
+    nodes.ptr[n]=nodes.ptr[a]
+    psite_move(a n)
+    last_checked=n
+    CDWord(ntype(n))
+}
 call_name_early_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expected:CDWord ufcs:bool):>CDWord=>$unsafe {
     if n <? -999999 {return call_name_early_slow(0 name mod_scope args expected ufcs)}
     if ide_sentinel =? 0 and (cd_name_flags(name) & uint16(2)) =? uint16(0) {return -1}
@@ -800,6 +836,10 @@ call_name_early_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> ex
                 if held =? T_U64 or is_int(held) and (nodes.ptr[a].kind =? 'unary' or nodes.ptr[a].kind =? 'binary') {coerce(a T_MATH_INT);}
             }
         }
+    }
+    if (name =? ci(50 "floor") or name =? ci(51 "ceil") or name =? ci(52 "trunc") or name =? ci(65 "round")) and mod_scope <? 0 and args.length >=? 1 {
+        let whole=round_whole(n name args)
+        if whole not=? 0 {return whole}
     }
     if mod_scope <? 0 and args.length >=? 1 and args.length <=? 2 and dewy_at(nodes.ptr[n].pos) and not program_fn_named(name) and not bound_here(name) {
         let bit=dewy_bit_call(n name args expected ufcs)

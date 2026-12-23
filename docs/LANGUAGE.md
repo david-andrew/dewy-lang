@@ -2571,7 +2571,8 @@ Arithmetic `+`, `-`, `*`, `/`, comparisons, and unary minus work with fractions
 and integers in either order. `//` returns an `int` floor quotient;
 `%` returns a `rational` remainder with the divisor's sign. `.divmod(other)`
 returns both. `.floor`, `.ceil` and `.round` return `int`, as `floor(q)`,
-`ceil(q)`, `trunc(q)` and `round(q)` do, and `int(q)` truncates toward zero. Exact numbers round as people do, a half away from zero:
+`ceil(q)`, `trunc(q)` and `round(q)` do, and `int(q)` truncates toward zero. All four give an
+integer back unchanged, however large. Exact numbers round as people do, a half away from zero:
 `round(5/2)` and `round(2.5)` are 3, `round(-2.5)` is −3. Floats follow IEEE
 754 instead, a half to the even neighbour: `round(f)` is `2.0` for
 `f:float64 = 2.5`. Both take `rounding=` to choose the rule: `'nearest_away'`,
