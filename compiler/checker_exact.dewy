@@ -68,7 +68,9 @@ exact_potential=(n0:int64):>bool=>$unsafe {
     if k =? 'binary' and nd[0].aux =? 0 and node_op(nd[0].op_ext) =? 68 {return exact_potential(int64(nd[0].a))}
     # (a negation keeps its exact operand's excess: `-(x << 49)` with x:int64)
     if k =? 'unary' and node_op(nd[0].op_ext) =? 59 {return exact_potential(int64(nd[0].a))}
-    # CV.none_ 0, CV.int_ 1
+    # CV.none_ 0, CV.int_ 1; a written conversion (NF_EXPLICIT_INTEGER 134217728) has
+    # stored its value in its own width: `int16(int64(a + 1))` still has to narrow it.
+    if k =? 'conv' and nd[0].aux =? 1 and EXWord(nd[0].flags) & 134217728 not=? 0 {return false}
     if k =? 'conv' and (nd[0].aux =? 1 or nd[0].aux =? 0) {return exact_potential(int64(nd[0].a))}
     if k =? 'if_' or k =? 'iflet' {return exact_potential(int64(nd[0].b)) or exact_potential(int64(nd[0].c))}
     if k =? 'coalesce' {return exact_potential(int64(nd[0].b))}
