@@ -3,7 +3,8 @@ fallback: a loop's end computed once, a place lent with `@` found once and befor
 read before a call that changes it, shifts by the width or more, literals above int32.max, clamp and sign
 of NaN or with the bounds the wrong way round, plain integers' arithmetic, and loops to their type's last value.
 
-The ranges come from compiler/exact_cold_walk.dewy and exact_fact_transfer.dewy. The translators are compiler/glsl_ops.dewy, spirv_stmts.dewy, spirv_emit.dewy, glsl_stmts.dewy, glsl_emit.dewy,
+What a shader cannot check is proven in every stage: compiler/exact_cold_walk.dewy and
+exact_fact_transfer.dewy (ranges), intrinsic_expressions.dewy (a shader's functions). The translators are compiler/glsl_ops.dewy, spirv_stmts.dewy, spirv_emit.dewy, glsl_stmts.dewy, glsl_emit.dewy,
 msl_stmts.dewy and msl_emit.dewy; Metal's text is only read here, since running it needs Apple hardware."""
 import re
 import shutil
@@ -63,6 +64,66 @@ RECURSIVE = {
     'through another': """g=(x:W):>W=>{ if x <=? 1 {return 1}; return f(x-1)+1 }
 f=(x:W):>W=>{ if x <=? 1 {return 2}; return g(x-1)+3 }""",
 }
+
+
+# (a value nothing bounds: body, and what cannot be proven)
+UNPROVEN = {
+    'index': ('let xs:array<int32 length=4>=[1 2 3 4]; return float32(xs[near(x)])', 'cannot prove index is in bounds'),
+    'divisor': ('return float32(int32(100//near(x)))', 'cannot prove divisor is nonzero'),
+    'remainder': ('return float32(int32(100%near(x)))', 'cannot prove divisor is nonzero'),
+}
+PROVEN = """let i=near(x)
+    let xs:array<int32 length=4>=[1 2 3 4]
+    let r=0
+    if i >? 0 and i <? 4 {r=xs[i]+100//i+100%i}
+    if x >? -5.0 and x <? 5.0 {r=int32(x*3.0)}
+    return float32(int32(r))"""
+
+
+def staged(stage, body):
+    """A program whose vertex, fragment or compute function runs f, with `body`, on a float."""
+    head = f"""$runtime_checks
+near=(x:float32):>int32=>{{if x >? -1000.0 and x <? 1000.0 {{return int32(x)}}; return 0}}
+f=(x:float32):>float32=>{{
+    {body}
+}}
+"""
+    if stage == 'compute':
+        return head + """P:type=[o:GpuBuffer<float32>]
+k=(id:int64 p:P):>void=>{ if id >=? 0 and id <? 4 and id <? p.o.length {p.o[id]=f(float32(id))} }
+run=():>void=>{ let o=gpu_buffer<float32>(4); dispatch(compute(@k) 4 P(o)); printl(cpu(o)) }
+"""
+    vertex, fragment = ('f(v.pos.x)', 'q.k') if stage == 'vertex' else ('v.pos.x', 'f(q.k)')
+    return head + f"""Vert:type=[pos:vec2]
+Out:type=[pos:vec4 k:float32]
+None_:type=[t:float32]
+vs=(v:Vert _u:None_):>Out=>Out(vec4(v.pos.x v.pos.y 0.0 1.0) {vertex})
+fs=(q:Out u:None_):>vec4=>vec4({fragment} u.t 0.0 1.0)
+run=():>void=>{{ let s=shader(@vs @fs); printl(s.vs.length >? 0) }}
+"""
+
+
+def build(compiler, tmp_path, text):
+    source = tmp_path / 'staged.dewy'
+    source.write_text(text)
+    return subprocess.run([compiler, 'build', source, '-o', tmp_path / 'program'], env=_env(), capture_output=True,
+                          text=True, timeout=patience(120))
+
+
+@pytest.mark.parametrize('stage', ['vertex', 'fragment', 'compute'])
+@pytest.mark.parametrize('name', UNPROVEN)
+def test_obligations_are_proven_in_every_stage(compiler, tmp_path, name, stage):  # noqa: F811
+    """A shader cannot run a check, so `$runtime_checks` puts nothing off in one."""
+    body, message = UNPROVEN[name]
+    built = build(compiler, tmp_path, staged(stage, body) + 'main=()=>{ run() }\n')
+    assert built.returncode != 0 and message in built.stderr, built.stdout + built.stderr
+    assert 'a shader cannot run a check' in built.stderr, built.stderr
+
+
+@pytest.mark.parametrize('stage', ['vertex', 'fragment', 'compute'])
+def test_guarded_obligations_build_in_every_stage(compiler, tmp_path, stage):  # noqa: F811
+    built = build(compiler, tmp_path, staged(stage, PROVEN) + 'main=()=>{ run() }\n')
+    assert built.returncode == 0, built.stdout + built.stderr
 
 
 @pytest.mark.parametrize('target', ['x86_64-linux', 'aarch64-mac', 'wasm32'])
