@@ -887,9 +887,15 @@ fc_index=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     fc_opaque_fallback(n @s)
 }
+# Part n of an aggregate being built: an owner moved or copied into it is what its hook gives. O(1).
+fc_part=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    let value=fact_capture(n @s)
+    if ownership_decls.length not=? 0 {return fact_owner_value(n value @s)}
+    value
+}
 fc_array=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if nodes.ptr[n].b not=? 0 and nkids(n) =? 1 and (tkind(fact_type(ntype(n))) =? 'array' or tkind(fact_type(ntype(n))) =? 'fixed') {
-        let element=fact_capture(kid(n 0) @s)
+        let element=fc_part(kid(n 0) @s)
         let count=fact_capture(CaptureWord(nodes.ptr[n].b) @s)
         let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
         let c=fact_bound(s count)
@@ -925,7 +931,7 @@ fc_array=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     # value kept aside for the callee's contract, nd_contract_ops, not as projections)
     if rest_bundles.length >? 0 and rest_bundles.has(n) and not array_has_spread(n) {
         let elements:array<int64>=[]
-        loop i in [CaptureWord(0)..nkids(n)) {elements.push(fact_capture(kid(n i) @s))}
+        loop i in [CaptureWord(0)..nkids(n)) {elements.push(fc_part(kid(n i) @s))}
         let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value (-1) false fact_constant(@s nkids(n))))}
         fact_rest_elements[n]=elements
@@ -935,7 +941,7 @@ fc_array=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let ascii=nkids(n) >? 0 and fact_type(telem(fact_type(ntype(n)))) =? T_STR
         let elements:array<int64>=[]
         loop i in [CaptureWord(0)..nkids(n)) {
-            let v=fact_capture(kid(n i) @s)
+            let v=fc_part(kid(n i) @s)
             if ascii and (v =? 0 or fact_projection_find(s v FACT_ASCII_TEXT false) <? 0) {ascii=false}
             elements.push(v)
         }
@@ -1043,7 +1049,7 @@ fc_map_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     loop j in [CaptureWord(0)..nkids(n)) {
         let p=kid(n j)
         keys.push([CaptureWord(nodes.ptr[p].a) fact_capture(CaptureWord(nodes.ptr[p].a) @s)])
-        fact_capture(CaptureWord(nodes.ptr[p].b) @s);
+        fc_part(CaptureWord(nodes.ptr[p].b) @s);
         fact_forget(@s n 'call')
     }
     let result=fact_fresh(@s ntype(n))
@@ -1199,6 +1205,8 @@ fc_block_contents=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     fact_defer_bodies.truncate(stacked)
     fact_pending_defers=pending
+    # (an owner the block gives back is moved out of it, through its hook)
+    if ownership_decls.length not=? 0 and s.live and nk >? 0 and not has_flag(n NF_COMPREHENSION) and ownership_fact_type(ntype(n)) {r=fact_owner_value(kid(n nk - 1) r @s)}
     # (then the block's own owners drop; an unscoped `( ... )` block's belong to the
     # enclosing block, as do its bindings)
     let unscoped=has_flag(n NF_UNSCOPED)
@@ -5545,7 +5553,7 @@ fc_tuple=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n <? -999999 {return fc_tuple(0 @s)}
     let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
     loop i in [CaptureWord(0)..nkids(n)) {
-        let v=fact_capture(kid(n i) @s)
+        let v=fc_part(kid(n i) @s)
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value i false v))}
     }
     value

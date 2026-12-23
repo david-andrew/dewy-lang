@@ -274,6 +274,32 @@ for name, function, line in (
     ACCEPTED[f'rational_{name}'] = text.replace('%s', '3'), {
         'field': '3\n', 'optional_field': '1/2\n', 'built': '3\n'}.get(name, '3\n1/2\n')
 
+# 13. An owner put in an array or tuple, read out of one, or given back by a block goes through its
+# move or copy hook, which may change it; its fields were taken to be what they were before.
+OWNER = """H:type = [k:int64
+    $__move__ = ():>H => H[99]
+    $__copy__ = ():>H => H[98]
+]
+S:type = [h:H n:int64]
+E:type = [hs:array<H>]
+f = (xs:array<int64 length =? 2>):>int64 => {
+    let h = H[1]
+    %s
+}
+main = () => {printl(f([1 2]))}
+"""
+for name, body in {
+    'array': 'let hs = [h]\n    xs[hs[0].k]', 'second': 'let hs = [H[0] h]\n    xs[hs[1].k]',
+    'fixed': 'let hs:array<H length=1> = [h]\n    xs[hs[0].k]', 'tuple': 'let t:[H int64] = [h 2]\n    xs[t[0].k]',
+    'unpacked': 'let [a b] = [h 2]\n    xs[a.k]', 'inside': 'let s = E[[h]]\n    xs[s.hs[0].k]',
+    'record': 'let t = [S[H[1] 1]]\n    let s = [t[0]]\n    xs[s[0].h.k]', 'read': 'let hs = [H[1]]\n    let g = hs[0]\n    xs[g.k]',
+    'from_field': 'let s = S[H[1] 1]\n    let gs = [s.h]\n    xs[gs[0].k]', 'block': 'let g = {let q = H[1]  q}\n    xs[g.k]',
+    'block_field': 'xs[{let q = H[1]  q}.k]',
+}.items():
+    REJECTED[f'owner_{name}'] = OWNER % body
+ACCEPTED['owner_fresh'] = OWNER % 'let hs = [H[1] H[0]]\n    xs[hs[0].k + hs[1].k]', '2\n'
+ACCEPTED['owner_checked'] = OWNER % 'let hs = [h]\n    if hs.length =? 1 and 0 <=? hs[0].k <? 2 {return xs[hs[0].k]}\n    7', '7\n'
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     program = tmp_path / 'main.dewy'

@@ -950,11 +950,14 @@ facts_reset=():>void=>{
 # Captured scalar results remain values; only the transferred aggregate loses
 # its identity, and hook effects invalidate facts about exposed storage.
 fact_owner_value=(n:LifeWord value:LifeWord @s:FactState):>LifeWord=>$unsafe {
-    if n =? 0 or not ownership_fact_type(ntype(n)) {return value}
-    let k=nodes.ptr[n].kind
-    if k not=? 'ident' and k not=? 'field' {return value}
-    fact_forget_hooked(@s n)
-    fact_new(@s fact_domain(ntype(n) 'call' n) FactTerm(type=ntype(n)))
+    if n =? 0 {return value}
+    let source=n
+    loop nodes.ptr[source].kind =? 'conv' and (nodes.ptr[source].aux =? int32(int64(CV.refinement)) or nodes.ptr[source].aux =? int32(int64(CV.none_))) or nodes.ptr[source].kind =? 'exprstmt' {source=LifeWord(nodes.ptr[source].a)}
+    if not ownership_fact_type(ntype(source)) {return value}
+    let k=nodes.ptr[source].kind
+    if k not=? 'ident' and k not=? 'field' and k not=? 'index' {return value}
+    fact_forget_hooked(@s source)
+    fact_new(@s fact_domain(ntype(source) 'call' source) FactTerm(type=ntype(source)))
 }
 # A hook reaches its own value and what other code can reach: globals and
 # locals exposed, lent, captured or aliased. Every other local keeps its facts;
