@@ -7332,6 +7332,8 @@ view_ptr_read=(iv:LGWord):>bool=>$unsafe {
     }
     saw_ptr
 }
+# The views view_decl made in this function, each with the local whose storage it reads.
+let view_roots:array<[int64 int64]>=[]
 view_decl=(s:LGWord l:LGWord):>bool=>$unsafe {
     # (only a path read, `x`, `x.f`, `xs[i]`, can be a view: most initializers end here)
     let ik=nodes.ptr[LGWord(nodes.ptr[s].b)].kind
@@ -7403,6 +7405,7 @@ view_decl=(s:LGWord l:LGWord):>bool=>$unsafe {
     e_mov(v if ref_val {read_place(p t)} else {p.v});
     local_set_vreg(int64(l) int64(LGI32(v)));
     if ref_val {locals.ptr[l].offset = LGI32(-1);}
+    if rn >? 0 and nodes.ptr[rn].aux =? LGI32(1) {view_roots.push([int64(l) int64(nodes.ptr[rn].sym)])}
     locals.ptr[l].flags = LGI32(fl | LF_ELEMENTVIEW | (if ref_val {0} else {LF_BYREF}));
     return true
 }
@@ -8249,6 +8252,7 @@ uq_fn_prepare=(body:LGWord):>LGWord=>$unsafe {
     mark
 }
 uq_fn_finish=(mark:LGWord):>void=>$unsafe {
+    view_roots.clear();
     fn_uniq_cands.clear();
     if uq_share_start.length >? 0 {uq_share_start.clear();}
     uniq_fields.clear();
@@ -8491,9 +8495,14 @@ lg_move_index_ok=(e:LGWord t:LGWord ml:LGWord):>bool=>$unsafe {
     if not type_eq(prune(telem(at)) t) {return false}
     not mentions_local(e ml)
 }
+# Whether what follows in block b still needs ml's storage where it is: it names ml, or a view
+# of it (view_decl), which holds no reference of its own. O(the statements left x ml's views).
 lg_block_mentions_after=(b:LGWord start:LGWord nb:LGWord ml:LGWord):>bool=>$unsafe {
     loop j in [start..nb) {
         if mentions_local(kid(b j) ml) {return true}
+        loop view in view_roots {
+            if view[1] =? ml and mentions_local(kid(b j) view[0]) {return true}
+        }
     }
     false
 }

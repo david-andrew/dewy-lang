@@ -224,6 +224,68 @@ main = () => {
 }
 '''
 
+# In a nested block a variable's last use gives its storage away; not while another copy of it,
+# or of a part of it, is still read (compiler/lower_group.dewy).
+PROGRAMS += r'''
+### two-copies-array = ["a1"] ["a1" "z"]
+main = () => {
+    let k = 1
+    if k =? 1 {
+        let xs = ["a{k}"]
+        let first = xs
+        let second = xs
+        second.push("z")
+        printl("{first} {second}")
+    }
+}
+### two-copies-string = a1 a1x / a1 a1x
+main = () => {
+    let k = 1
+    loop _ in [0..2) {
+        let text = "a{k}"
+        let first = text
+        let second = text
+        second = "{second}x"
+        printl("{first} {second}")
+    }
+}
+### element-then-copy = a1 ["q"]
+main = () => {
+    let k = 1
+    if k =? 1 {
+        let xs = ["a{k}"]
+        let first = xs[0]
+        let ys = xs
+        ys[0] = "q"
+        printl("{first} {ys}")
+    }
+}
+### field-then-copy = a1 a1x
+Row:type = [name:string n:int64]
+main = () => {
+    let k = 1
+    if k =? 1 {
+        let row = Row["a{k}" 1]
+        let name = row.name
+        let next = row
+        next.name = "{next.name}x"
+        printl("{name} {next.name}")
+    }
+}
+### copy-then-assigned = a1 a1x
+main = () => {
+    let k = 1
+    if k =? 1 {
+        let out = ""
+        let text = "a{k}"
+        let first = text
+        if k =? 1 {out = text}
+        out = "{out}x"
+        printl("{first} {out}")
+    }
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
