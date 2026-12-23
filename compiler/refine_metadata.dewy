@@ -9,7 +9,7 @@ from p"refine.dewy" import (ref_pair_checks ref_predicates ref_self_active ref_s
 from p"refine_predicates.dewy" import (ref_atoms_have_kind ref_atoms_interval ref_atoms_intern)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound RefTerm RefAtom)
 from p"safe_paths.dewy" import (ut_safe_used)
-from p"types.dewy" import (T_U64 fields has_var is_int is_union prune struct_targ structs targ tkind type_eq types type_args T_INT T_MATH_INT T_STR)
+from p"types.dewy" import (T_U64 fields has_var is_int is_union prune struct_targ structs targ tkind type_eq types type_args union_members T_INT T_MATH_INT T_STR)
 from p"checker_state.dewy" import (local_outer text_char_type_id)
 from p"host_binds.dewy" import (ref_fields_host)
 from p"refine_storage.dewy" import (ref_types_storage)
@@ -246,6 +246,25 @@ ref_field_refined=(ft0:int64):>int64=>$unsafe {
     let pe=prune(RefineWord(types.ptr[ft].elem))
     if types.ptr[pe].kind =? 'refined' {pe} else {ft}
 }
+# Does an arm of union t have a contract naming a sibling field, `high:int64<(<=? low)>|string`?
+# (A membership arm, `on:Body<(in? w)>|Ground`, is the facts' to check: facts_membership.) O(members).
+ref_arms_name_siblings=(t0:int64):>bool=>$unsafe {
+    let t=prune(t0)
+    if not is_union(t) {return false}
+    loop m in union_members(t) {
+        if not ref_has_fields(m) {continue}
+        loop atom in ref_predicates[RefineWord(types.ptr[prune(m)].st)] {
+            if atom.op not=? 'kw_in' and (atom.a.kind =? 5 or atom.b.kind =? 5) {return true}
+        }
+    }
+    false
+}
+# Every refined type a field's contract is on: ref_field_refined's, or each such arm. O(members).
+ref_field_contracts=(ft0:int64):>array<int64>=>$unsafe {
+    if ref_arms_name_siblings(ft0) {return [loop m in union_members(prune(ft0)) if ref_has_fields(m) prune(m)]}
+    let ft=ref_field_refined(ft0)
+    if types.ptr[ft].kind =? 'refined' {[ft]} else {[]}
+}
 # What a value for field type ft is made before the record checks it whole: its
 # representation, and an optional of a refined payload's representation (the payload's
 # contract may name siblings, so it is checked as the constructor's argument). O(1).
@@ -293,7 +312,7 @@ ref_dependent_record=(t:int64):>bool=>$unsafe {
         if fk =? 'var' {
             saw_var=true
             let ft=ref_field_refined(ft0)
-            if tp[ft].kind =? 'refined' and ref_atoms_have_kind(ref_predicates[RefineWord(tp[ft].st)] 5) {
+            if tp[ft].kind =? 'refined' and ref_atoms_have_kind(ref_predicates[RefineWord(tp[ft].st)] 5) or tp[ft].kind =? 'enum_' and ref_arms_name_siblings(ft) {
                 if si >=? ref_dep_struct.length {
                     let old=ref_dep_struct.length
                     let nl=si + 1
@@ -304,7 +323,7 @@ ref_dependent_record=(t:int64):>bool=>$unsafe {
                 if sn >? ref_dep_slen {ref_dep_slen=sn}
                 return true
             }
-        } else if fk =? 'refined' and ref_atoms_have_kind(ref_predicates[RefineWord(tp[ft0].st)] 5) or fk =? 'opt' and ref_has_fields(ref_field_refined(ft0)) {
+        } else if fk =? 'refined' and ref_atoms_have_kind(ref_predicates[RefineWord(tp[ft0].st)] 5) or fk =? 'opt' and ref_has_fields(ref_field_refined(ft0)) or fk =? 'enum_' and ref_arms_name_siblings(ft0) {
             if si >=? ref_dep_struct.length {
                 let old=ref_dep_struct.length
                 let nl=si + 1
@@ -379,10 +398,11 @@ ref_membership_record=(t0:int64):>bool=>$unsafe {
     if tkind(t) not=? 'struct_' {return false}
     let si=RefineWord(types.ptr[t].st)
     loop i in [RefineWord(0)..RefineWord(structs.ptr[si].nfields)) {
-        let ft=ref_field_refined(RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].type))
-        if types.ptr[ft].kind not=? 'refined' or not ref_has_fields(ft) {continue}
-        loop atom in ref_predicates[RefineWord(types.ptr[ft].st)] {
-            if atom.op not=? 'kw_in' {return false}
+        loop ft in ref_field_contracts(RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].type)) {
+            if not ref_has_fields(ft) {continue}
+            loop atom in ref_predicates[RefineWord(types.ptr[ft].st)] {
+                if atom.op not=? 'kw_in' {return false}
+            }
         }
     }
     true

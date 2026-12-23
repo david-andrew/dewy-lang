@@ -220,8 +220,33 @@ UNCHECKED = {
     'optional_elements': ('array<addr<(<? xs.length)>>|none', '[7]'),
     'element_optionals': ('array<addr<(<? xs.length)>|none>', '[7]'),
     'dictionary_lists': ('dict<int64 array<addr<(<? xs.length)>>>', '[1 -> [7]]'),
+    'optional_union': ('int64<(<=? n)>|string|none', 'none'),
     'tuple': ('[addr<(<? xs.length)> int64]', '[7 7]'),
 }
+# A union field's arm naming a sibling was checked by the constructor alone: no store of either
+# field checked it.
+ARM_FIELD = '''U:type = [low:int64 high:int64<(<=? low)>|string]
+nine = (@x:int64) => {x = 9}
+f = (@r:U q:U k:int64) => {%s}
+main = () => {
+    let r = U[4 3]
+    f(@r U[9 9] 5)
+    printl(r.low)
+}
+'''
+for name, change, out in (
+    ('sibling', 'r.low = 1', None), ('lent_sibling', 'nine(@r.low)', None), ('spread', 'r = U[r... low=1]', None),
+    ('value', 'r.high = k', None), ('value_place', 'let p = @r.high\n    p = k', None), ('other', 'r.high = q.high', None),
+    ('update', 'if r.high is? int64 and r.high <? 9 {r.high += 8}', None), ('whole', 'r = U[1 q.high]', None),
+    ('narrowed_place', 'if r.high is? int64 {let p = @r.high  p = k}', None),
+    ('proven', 'if r.high is? int64 and r.high <? r.low {r.high += 1}\n    if r.high is? int64 and r.high <=? k {r.low = k}', '5\n'),
+    ('other_arm', 'r.high = "a"\n    if r.high is? string {r.low = k}', '5\n'), ('both', 'r = U[k k]', '5\n'),
+):
+    text = ARM_FIELD % change
+    if out is None:
+        REJECTED[f'arm_field_{name}'] = text
+    else:
+        ACCEPTED[f'arm_field_{name}'] = text, out
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
