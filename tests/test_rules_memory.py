@@ -732,6 +732,19 @@ main = () => {
 }
 '''
 
+# The value `a ?? b` takes from an owning `a` or `b` is cleaned up once (compiler/lower_group.dewy).
+PROGRAMS += (r'''
+### coalesce-owner = 5 3 / 5 3 / 0 0
+pick = (a:O? n:int64):>O => a ?? mk(n)
+run = ():>void => {
+    let keep = mk(3)
+    let g = lazy {{let b:O? = mk(4); b ?? mk(5)}}
+    loop y in g {}
+    printl("{pick(none 5).id} {keep.id}")
+    let after = lazy {keep}
+}
+''').replace('run = ', OWNER + 'run = ')
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

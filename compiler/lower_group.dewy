@@ -5187,6 +5187,10 @@ str_slice_cache_end=(mark:LGWord):>void=>$unsafe {
         str_slice_cache_s.truncate(mark)
     }
 }
+# An owner stored where another record cleans it up: its temporary's leaves the list.
+gen_owner_given=(value:Val t:LGWord):>void=>{
+    if value.slot >=? 0 and ownership_type(t) {owner_forget_slot(value.slot);}
+}
 gen_value_coalesce=(e:LGWord):>Val=>$unsafe {
     let t=prune(ntype(e))
     let a:LGWord=LGWord(nodes.ptr[e].a)
@@ -5286,6 +5290,7 @@ gen_value_coalesce=(e:LGWord):>Val=>$unsafe {
     if nodes.ptr[e].aux =? 1 {
         let vv=own_at(a V(load_val(ot pa 0) false) ot)
         store_val(ot e_slot(rs) 0 vv.v);
+        gen_owner_given(vv ot);
     }
     else if t =? T_MATH_INT and representation_type(inner) not=? T_MATH_INT {
         # Refined mathematical integers are already tagged. Only an actual
@@ -5298,11 +5303,13 @@ gen_value_coalesce=(e:LGWord):>Val=>$unsafe {
     else {
         let vv=own_at(a V(opt_value(pa inner) false) inner)
         store_val(inner e_slot(rs) 0 vv.v);
+        gen_owner_given(vv inner);
     }
     els();
     enter_cond();
     let vb=gen_owned(LGWord(nodes.ptr[e].b))
     store_val(t e_slot(rs) 0 vb.v);
+    gen_owner_given(vb t);
     leave_cond();
     endc();
     return result_from_slot(rs t)
