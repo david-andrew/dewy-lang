@@ -1295,6 +1295,53 @@ main = () => {
 }
 '''
 
+# compiler/copy_ops.dewy: a parameter holding a function is a value of its own (a call may change the
+# function's state), so the caller hands it over at its last use or writes a copy.
+PROGRAMS += r'''
+### explicit-copies-closure-parameter = 12 / 6 / 8 / 24 / 11 / 25 / 12 / 27 / 8 / 9 / 6 6 / 28 28
+$explicit_copies
+ap = (f:((x:int64):>int) n:int64):>int => f(n) + f(n)
+twice = (f:((x:int64):>int) n:int64):>int => ap((@f).copy n) + ap(@f n)
+Op:type = [f:((x:int64):>int) k:int64]
+run = (o:Op n:int64):>int => (o.f)(n) + o.k
+opt = (f:((x:int64):>int)|none n:int64):>int => {
+  if f is? none { return 0 }
+  f(n)
+}
+pick = (b:bool f:((x:int64):>int) g:((x:int64):>int) n:int64):>int => if b {f(n)} else {g(n)}
+klass = (n:int64 f:((x:int64):>int)):>int => { let t:int = 0  loop i in [0..n) { t += f(i) } t }
+main = () => {
+  let k = [1 2 3]
+  let n = k.length
+  let g = (x:int64):>int => x + n
+  printl"{ap((@g).copy 3)}"
+  loop i in [0..2) { printl"{ap((@g).copy i)}" }
+  printl"{twice(@g 3)}"
+  let c = 0
+  let h = ($capture c x:int64):>int => { c += 1  x * 10 + c }
+  printl"{h(1)}"
+  printl"{ap((@h).copy 1)}"
+  printl"{h(1)}"
+  printl"{ap(@h 1)}"
+  printl"{ap((x:int64):>int => x + 1 3)}"
+  let g1 = ($capture n x:int64):>int => { n += 1  x + n }
+  let o = Op[@g1 3]
+  printl"{run(o 2)}"
+  let g2 = ($capture n x:int64):>int => { n += 1  x + n }
+  printl"{pick(true (@g2).copy (@g2).copy 2)} {pick(false (@g2).copy @g2 2)}"
+  let g3 = ($capture n x:int64):>int => { n += 1  x + n }
+  printl"{klass(4 (@g3).copy)} {klass(4 (@g3).copy)}"
+}
+### explicit-copies-closure-parameter-twice ! implicit costly copy of (x:int64:>int)
+$explicit_copies
+ap = (f:((x:int64):>int) n:int64):>int => f(n) + f(n)
+main = () => {
+  let n = [1 2 3].length
+  let g = (x:int64):>int => x + n
+  printl"{ap(@g 3)}{ap(@g 3)}"
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
