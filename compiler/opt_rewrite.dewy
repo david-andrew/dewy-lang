@@ -3436,11 +3436,13 @@ opt_fast_straight=():>void=>$unsafe {
             }
             <'if_'> => {
                 let c=int64(regs[int64(p_ins[0].a)].repl)
-                if regs[c].constant {
+                # (deeper than ckind records, a decided `if_` stays one: its `else_` couldn't
+                # tell which arm to keep. A match of 256 arms nests its arms that deep.)
+                if regs[c].constant and cdepth <? 256 {
                     w_ins[0].op='block'; w_ins[0].ty=0; w_ins[0].dst=0; w_ins[0].a=0; w_ins[0].b=0; w_ins[0].c=0; w_ins[0].imm=0; w_ins[0].pos=0
                     w_ins+=1
-                    if regs[c].cval not=? 0 {if cdepth <? 256 {ckind[cdepth]=1}}
-                    else {if cdepth <? 256 {ckind[cdepth]=2}; skip=1}
+                    if regs[c].cval not=? 0 {ckind[cdepth]=1}
+                    else {ckind[cdepth]=2; skip=1}
                     cdepth+=1
                 } else {
                     if cdepth =? 0 {
@@ -3466,7 +3468,7 @@ opt_fast_straight=():>void=>$unsafe {
             }
             <'else_'> => {
                 if cdepth =? 1 {if_had_else=true}
-                if ckind[cdepth - 1] =? 1 {skip=1}
+                if cdepth <=? 256 and ckind[cdepth - 1] =? 1 {skip=1}
                 else {
                     if w_ins not=? p_ins {w_ins[0]=p_ins[0]}
                     w_ins+=1
