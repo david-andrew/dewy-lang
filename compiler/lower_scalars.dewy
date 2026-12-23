@@ -9,7 +9,7 @@ from p"ir.dewy" import (M_SIGNED VI VS mulh_ok)
 from p"ast.dewy" import (NF_U64 has_flag kid nkids nodes)
 from p"ir_types.dewy" import (Op)
 from p"types.dewy" import (T_INT T_MAT4 T_MATH_INT T_NEVER T_U64 is_int prune structs tkind tsize types variants)
-from p"type_ops.dewy" import (is_managed layout)
+from p"type_ops.dewy" import (int_policy is_managed layout)
 from p"checker_tokens.dewy" import (Tok)
 from p"diagnostic_exit.dewy" import (ice)
 from p"checked_eval.dewy" import (cx_token_values)
@@ -407,8 +407,12 @@ wide_shift=(op:Tok sg:bool va:LCWord vb:LCWord count:LCWord):>int64=>$unsafe {
     return e_bin('and_' VI e_bin(int_op(op sg) VI va vb) within)
 }
 shift_count_bound=(n:LCWord):>int64=>$unsafe {
-    loop nodes.ptr[n].kind =? 'conv' {n=LCWord(nodes.ptr[n].a)}
     let k=nodes.ptr[n].kind
+    if k =? 'conv' {
+        # (every integer type holds 0 to 63; a wrapping or saturating one changes other literals)
+        let b=shift_count_bound(LCWord(nodes.ptr[n].a))
+        return if b =? 64 and int_policy(ntype(n)) not=? 0 {-1} else {b}
+    }
     if k =? 'int_lit' {return if nodes.ptr[n].ival <? 0 {64} else {min(nodes.ptr[n].ival 64)}}
     if k =? 'binary' and (cx_token_values.ptr[LCWord(node_op(nodes.ptr[n].op_ext))]) =? 'amp' {
         let a=shift_count_bound(LCWord(nodes.ptr[n].a))
