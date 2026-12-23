@@ -56,6 +56,7 @@ has_flag = (n: int, f: int) -> bool: int(nodes[n].flags) & f != 0
 name_of = (n: int) -> str: "name{n}"
 pos_in_lib = (p: int) -> bool: p % 2 == 0
 ice = (msg: str): print("ice: {msg}")
+fatal = (p: int, msg: str): print("fatal {p}: {msg}")
 wasm_collect_function = (f: IrFn): print("collect {f.name}")
 wasm_image = (inits: int[], main_lf: int, code: Ins[], exit_lf: int, ro: u8[], size: int, active: int) -> u8[]:
     print("image {inits} {main_lf} {exit_lf} {size} {active}")

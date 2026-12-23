@@ -21,6 +21,9 @@ let wm_error_lf:WWord=-1
 let html_missing=""
 let stack_top:WWord=0
 const STACK_SIZE=1 << 20
+# the most bytes one function's body may take: browsers and Node refuse a module with a longer one
+# (WebAssembly JavaScript Interface, implementation-defined limits)
+const WASM_BODY_LIMIT=7654321
 wm_pos_file=(p:WWord):>WWord=>$unsafe {p >> 40}
 let wfuncs:array<IrFn>=[] # lowered functions, by lfunc index
 let wf_present:array<bool>=[]
@@ -109,6 +112,11 @@ wasm_image=(inits:array<int64> main_lf:WWord main_code:bool main_exit_lf:WWord r
         }
         if wasm_error =? 2 {
             wm_error=2
+            return []
+        }
+        if bodies[bodies.length - 1].length >? WASM_BODY_LIMIT {
+            wm_error=4
+            wm_error_lf=lf
             return []
         }
         body_sites.push(w_sites)

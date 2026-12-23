@@ -8,7 +8,7 @@ from p"check.dewy" import (fns lib_dir program_js)
 from p"ir.dewy" import (ir ir_positions main_code main_exit_lf)
 from p"lower.dewy" import (LK_INST data_size lfuncs mt_active_off rodata)
 from p"util.dewy" import (name_of pos_in_lib)
-from p"diagnostic_exit.dewy" import (ice)
+from p"diagnostic_exit.dewy" import (fatal ice)
 from p"zip.dewy" import write_zip
 from p"wasm_module.dewy" import (WasmABI html_image html_missing wasm_collect_function wasm_image wf_present wfuncs wm_abi wm_error wm_error_lf)
 from p"wasm_emit.dewy" import (WT_F32 WT_F64 WT_I32 WT_I64 wasm_user_pos)
@@ -90,6 +90,13 @@ wasm_module=(inits:array<int64> main_lf:WasmWord frame_lf:WasmWord):>array<uint8
     if wm_error =? 1 {ice("native-only instructions in wasm code")}
     if wm_error =? 2 {ice("native overflow predicate reached wasm lowering")}
     if wm_error =? 3 {ice("function {wo_lf_name(wm_error_lf)} used as a value but not generated")}
+    if wm_error =? 4 {
+        let l=lfuncs.ptr + wm_error_lf
+        let decl=if l[0].kind =? LK_INST {WasmWord(fns.ptr[l[0].inst].decl)} else {0}
+        let nm=if decl >? 0 {name_of(WasmWord(nodes.ptr[decl].name))} else {wo_lf_name(wm_error_lf)}
+        let what=if nm =? "" {"this function"} else {"'{nm}'"}
+        fatal(if decl >? 0 {nodes.ptr[decl].pos} else {-1} "the code of {what} is too long for WebAssembly: one function may take at most 7,654,321 bytes, and no browser loads a longer one; split it into smaller functions")
+    }
     image
 }
 html_page=(wasm:array<uint8> title:string icon:array<uint8>):>string=>{
