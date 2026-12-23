@@ -1,6 +1,6 @@
 $runtime_checks
 
-from p"deadlock.dewy" import (DcEdge DcEvent dc_actors dc_exits dc_loop_left dc_loop_throws dc_cancels dc_precise dc_complete dc_exclusive dc_attempts dc_edges dc_edge_at dc_cancelable_groups dc_ends dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_loop_flags dc_unknown_close dc_warned dc_certified dc_uncertified dc_polled dc_select_kind dc_select_ticker dc_select_bad dl_global_edges)
+from p"deadlock.dewy" import (DcEdge DcEvent dc_made dc_actors dc_exits dc_loop_left dc_loop_throws dc_cancels dc_precise dc_complete dc_exclusive dc_attempts dc_edges dc_edge_at dc_cancelable_groups dc_ends dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_loop_flags dc_unknown_close dc_warned dc_certified dc_uncertified dc_polled dc_select_kind dc_select_ticker dc_select_bad dl_global_edges)
 from p"deadlock_channels.dewy" import (dc_capacity dc_mult dc_may_fail dc_cancelable dc_join_line dl_report_warn)
 from p"deadlock_channel_walk.dewy" import (dc_collect dc_loop_cancels)
 from p"deadlock_locations.dewy" import (dl_key dl_name dl_line dl_must dl_path)
@@ -16,14 +16,15 @@ dc_loop_flag=(lid:ChannelGraphWord):>int64=>$unsafe {
 dc_producer_exceeds_one_drain=(key:string):>bool=>$unsafe {
     loop p in [0..dc_actors.length) {
         let evs=dc_actors.ptr[p].events
+        let [first made]=dc_made_at(p key ChannelGraphWord(evs.length))
         let sure:ChannelGraphWord=0
         let cap:ChannelGraphWord=-1
-        loop j in [0..evs.length) {
+        loop j in [first..evs.length) {
             let e=evs.ptr[j]
             if dl_key(e.loc) not=? key {continue}
             if e.kind =? 1 {
                 cap=dc_capacity(e.loc)
-                let m=ChannelGraphWord(dc_mult(e.loops []))
+                let m=ChannelGraphWord(dc_mult(e.loops made))
                 if m >? 0 and not e.branch {sure+=m}
             } else if e.kind =? 2 or e.kind >=? 7 {
                 sure=0
@@ -88,6 +89,17 @@ dc_cut=(e:DcEvent w:DcEvent strict:bool):>bool=>$unsafe {
     }
     false
 }
+# The last time actor a made the channel ch before its event upto: how many of its events come
+# before that, and the loops around it. [0 []] when it is made once, outside them, or elsewhere.
+dc_made_at=(a:ChannelGraphWord ch:string upto:ChannelGraphWord):>[int64 array<int64>]=>$unsafe {
+    let i=ChannelGraphWord(dc_made.length) - 1
+    loop i >=? 0 {
+        let m=dc_made.ptr[i]
+        if m.actor =? a and m.at <=? upto and ch.startswith("2:{m.decl}:") {return [m.at m.loops]}
+        i -= 1
+    }
+    [0 []]
+}
 dc_send_waits=(a:ChannelGraphWord ch:string upto:ChannelGraphWord through:bool):>int64=>$unsafe {
     let evs=dc_actors.ptr[a].events
     let at:array<int64>=if through {[]} else {evs.ptr[upto].loops}
@@ -96,7 +108,9 @@ dc_send_waits=(a:ChannelGraphWord ch:string upto:ChannelGraphWord through:bool):
     let unknown=false
     let last=if through {upto + 1} else {upto}
     let cap:ChannelGraphWord=-1
-    loop j in [0..last) {
+    let [first made]=dc_made_at(a ch upto)
+    if made.length >? at.length {at=made}
+    loop j in [first..last) {
         let e=evs.ptr[j]
         if dl_key(e.loc) not=? ch or e.kind not=? 1 and e.kind not=? 2 and e.kind not=? 6 and e.kind not=? 7 and e.kind not=? 8 and e.kind not=? 9 and e.kind not=? 10 {continue}
         cap=dc_capacity(e.loc)

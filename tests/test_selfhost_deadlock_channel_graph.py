@@ -22,6 +22,12 @@ struct DcEvent:
     frame: int = 0
     depth: int = 0
     bits: int = 0
+struct DcMade:
+    decl: int
+    actor: int
+    at: int
+    loops: int[]
+dc_made: DcMade[]
 struct DcActor:
     events: DcEvent[]
     name: str
@@ -131,6 +137,7 @@ main = ():
     dc_actors[0].events = [event(6, a, 10, 3), event(1, a, 11)]
     assert(dc_send_waits(0, key, 1, true) == 1)
     dc_exclusive[key] = true; assert(dc_send_waits(0, key, 1, true) == 2)
+    dc_made = [DcMade(a.id, 0, 1, [])]; assert(dc_send_waits(0, key, 1, true) == 0); dc_made = []
     dc_precise = false; assert(dc_send_waits(0, key, 1, true) == 1); dc_precise = true
     dc_actors[0].events = [event(2, a, 10), event(2, a, 11), event(4, a, 12), event(5, a, 13), event(3, a, 14)]
     assert(dc_first_receive(0, 0) and not dc_first_receive(0, 1))
