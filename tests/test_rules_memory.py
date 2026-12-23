@@ -1060,6 +1060,22 @@ run = ():>void => {
 }
 ''').replace('run = ', OWNER + 'run = ')
 
+# compiler/checker_indexes.dewy: a slice of a fixed packed array keeps its storage.
+PROGRAMS += r'''
+### packed-fixed-slice = [true true false false true false true] [true true false false true false true] [true true false false true false true] 4 t t f f t f t
+$runtime_checks
+let k = 1
+main = () => {
+    let f:array<bool length=20 packed=uint8> = [true true true true false false true false true false false false true true false true false false true false]
+    let s = f[k*2..k*9)
+    let t:array<bool> = f[k*2..k*9)
+    let u:array<bool packed=uint16 bit_order='msb_first'> = f[k*2..k*9)
+    print("{s} {t} {u} {f[k*2..k*9).count(true)}")
+    loop x in f[k*2..k*9) {print(if x {" t"} else {" f"})}
+    printl("")
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
