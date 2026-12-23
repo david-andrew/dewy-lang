@@ -104,15 +104,38 @@ __json_value = (r: mut __JsonReader, depth: int) -> Json:
     if c == 'N' and __json_word(r, "NaN"): return Json.number(0.0 / 0.0)
     if c == '-' or is_digit(c):
         start = r.i
-        r.i += 1
-        loop r.i < len(r.s) and (is_digit(r.s[r.i]) or r.s[r.i] == '.' or r.s[r.i] == 'e' or r.s[r.i] == 'E' or r.s[r.i] == '+' or r.s[r.i] == '-'): r.i += 1
-        if let n = to_float(r.s[start..r.i)): return Json.number(n)
-        r.i = start
+        stop = __json_number_end(r.s, start)
+        if stop >= 0:
+            if let n = to_float(r.s[start..stop)):
+                r.i = stop
+                return Json.number(n)
         return __json_fail(r, "not a number")
     if c == 't' and __json_word(r, "true"): return Json.boolean(true)
     if c == 'f' and __json_word(r, "false"): return Json.boolean(false)
     if c == 'n' and __json_word(r, "null"): return Json.null_
     __json_fail(r, "a value was expected")
+
+# (where the number at i ends as JSON writes one, or -1: no 01, 1., .5, +1 or 1_000)
+__json_number_end = (s: str, i: int) -> int:
+    n = len(s)
+    k = i
+    if k < n and s[k] == '-': k += 1
+    whole = k
+    loop k < n and is_digit(s[k]): k += 1
+    if k == whole or s[whole] == '0' and k > whole + 1: return -1
+    if k < n and s[k] == '.':
+        k += 1
+        places = k
+        loop k < n and is_digit(s[k]): k += 1
+        if k == places: return -1
+    if k < n and (s[k] == 'e' or s[k] == 'E'):
+        k += 1
+        if k < n and (s[k] == '+' or s[k] == '-'): k += 1
+        power = k
+        loop k < n and is_digit(s[k]): k += 1
+        if k == power: return -1
+    if k < n and (is_alnum(s[k]) or s[k] == '_' or s[k] == '.' or s[k] == '+' or s[k] == '-'): return -1
+    k
 
 __json_has_key = (keys: str[], seen: mut {str: bool}, key: str) -> bool:
     if keys.len() < 16:

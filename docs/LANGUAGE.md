@@ -5220,7 +5220,10 @@ line and column. Record fields may arrive in any order; missing fields keep thei
 declared defaults (`none` for an optional field) and unknown fields are skipped.
 A field named twice in one object, a missing, leading or trailing comma, and a `\u`
 escape with fewer than four hex digits or an unpaired surrogate are errors here
-and in `parse_json`. Both readers decode `\b` and `\f` as backspace and form feed.
+and in `parse_json`. So are a number JSON doesn't write (`+5`, `007`, `1.`, `0x1F`), a
+name without quotes, a `[]` where the type is a record, a string where it is a number
+or `bool`, malformed text in a skipped field, and lists and objects nested more than 500
+deep. Both readers decode `\b` and `\f` as backspace and form feed.
 Inside a quoted string or key, both readers reject unknown escapes such as
 `\q` and `\0` and raw control characters U+0000 through U+001F. Write a tab
 as `\t` and a null character as `\u0000`. The error names the escape or control

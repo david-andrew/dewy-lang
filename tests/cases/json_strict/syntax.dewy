@@ -1,0 +1,32 @@
+# modes: native native-release
+# from_json reads JSON only: numbers as JSON writes them, a {} for a record and a [] for a list,
+# names in quotes, and a field the type does not have still JSON. Escapes in a name are read.
+Pair:type=[size:int64=0 name:string='' marks:array<int64>=[] ratio:float64=0.0 on:bool=false]
+show=(text:string):>void=>{
+    let v=from_json<Pair>(text)
+    if v is? TextError printl"{text}  {v.column}: {v.message}" else printl"{text}  {to_json(v)}"
+}
+number=(text:string):>void=>{
+    let i=from_json<int64>(text) let n=from_json<int>(text) let f=from_json<float64>(text) let u=from_json<uint64>(text) let q=from_json<rational>(text) let j=parse_json(text)
+    let a=if i is? TextError "no" else "{i}" let b=if n is? TextError "no" else "{n}" let c=if f is? TextError "no" else "{f}"
+    let d=if u is? TextError "no" else "{u}" let e=if q is? TextError "no" else "{q}" let g=if j is? JsonError "no" else to_json(j)
+    printl"{text}: {a} {b} {c} {d} {e} {g}"
+}
+Tree:type=[kids:array<Tree>=[]]
+main=():>void=>{
+    show(r'{"size":1}') show('[]') show(r'["size":1]') show(r'{"size":1]') show(r'{size:1}') show(r'{"size"=1}') show(r'Pair{"size":1}')
+    show(r'{"size":"5"}') show(r'{"ratio":"1.5"}') show(r'{"on":"true"}') show(r'{"marks":[1,2}}')
+    show(r'{"other":1 2 3,"size":1}') show(r'{"other":foo,"size":1}') show(r'{"other":,"size":1}') show(r'{"other":[1,{"x":[null,-1.5e3,"a"]}],"size":1}') show(r'{"other":{"x":1,"x":2}}') show(r'{"":0,"size":1}')
+    show(r'{"s\u0069ze":3}') show(r'{"size":3,"s\u0069ze":4}')
+    loop text in ['5' '-0' '+5' '007' '0x1F' '1_000' '1.' '.5' '1.5' '01.5' '1.e3' '2e1' '-' '"5"' 'NaN' 'nan' 'inf' '-Infinity' '1-2'] number(text)
+    let o=from_json<int64?>('null') let p=from_json<int64?>('none')
+    printl"{o is? none} {p is? TextError} {from_json<int64|float64>('1E5')}"
+    let good=from_json<dict<int64 string>>(r'{"1":"a","-2":"b"}')
+    printl(good)
+    loop text in [r'{1:"a"}' r'{"01":"a"}' r'{"1":"a"]'] {let m=from_json<dict<int64 string>>(text) printl"{text} {m is? TextError}"}
+    let open=r'{"kids":[' let deep=[loop i in [0..200000) open].join
+    let tree=from_json<Tree>(deep)
+    printl(if tree is? TextError tree.message.endswith('nested too deeply') else false)
+    let skipped=from_json<Pair>("\{\"other\":{[loop i in [0..200000) '['].join}")
+    printl(if skipped is? TextError skipped.message.endswith('nested too deeply') else false)
+}

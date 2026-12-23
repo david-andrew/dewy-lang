@@ -85,6 +85,9 @@ struct __TextIn:
     n0 = 0          # where the field name just read (__tx_field) starts and ends in s
     n1 = 0
     json = false    # reading JSON (from_json): {"field": value}, [a, b] for tuples and vectors, null
+    key = false     # (JSON: reading a map's key, whose number is in quotes)
+    escaped = false # (JSON: a field's name had an escape in it: names are compared as they read)
+    depth = 0       # (JSON: how many lists and objects are open)
     path: str[]     # the fields and elements being read (items, [2], count)
     err_path = ""   # where err is, as items[2].count
     # (JSON: the field names of the objects being read, to find one named twice: where each
@@ -142,15 +145,21 @@ __tx_out = (r: mut __TextIn):
 
 __tx_eat = (r: mut __TextIn, c: u8) -> bool:
     __tx_space(r)
-    if r.i < len(r.s) and r.s[r.i] == c:
+    mark: u8 = c
+    if r.json:
+        # (JSON's way: lists for tuples and vectors; ':' for '=')
+        if c == '(': mark = '['
+        else if c == ')': mark = ']'
+        else if c == '=': mark = ':'
+    if r.i < len(r.s) and r.s[r.i] == mark:
+        if r.json:
+            if mark == '[' or mark == '{{':
+                r.depth += 1
+                # (as parse_json: text nested without end is a mistake in it, not a stack overflow)
+                if r.depth > 500: __tx_fail(r, "nested too deeply")
+            else if mark == ']' or mark == '}}': r.depth -= 1
         r.i += 1
         return true
-    if r.json and r.i < len(r.s):
-        # (JSON's way: objects and lists for structs, tuples and vectors; ':' for '=')
-        d = r.s[r.i]
-        if c == '(' and (d == '{{' or d == '[') or c == ')' and (d == '}}' or d == ']') or c == '=' and d == ':':
-            r.i += 1
-            return true
     false
 
 __tx_want = (r: mut __TextIn, c: u8):
@@ -174,7 +183,35 @@ __tx_sep = (r: mut __TextIn, i: int):
 # a name (letters, digits, _), or a number's text (also . + -)
 __tx_word = (r: mut __TextIn, number: bool) -> str:
     __tx_word_at(r, number)
-    r.s[r.n0..r.n1)
+    if number and r.json and r.n1 > r.n0 and r.s[r.w0] != '"': __tx_json_number(r)
+    __tx_span(r, r.n0, r.n1)
+
+# (a word's text; a JSON name's escapes read)
+__tx_span = (r: __TextIn, a: int, b: int) -> str:
+    if r.json and r.escaped and find_byte(r.s[a..b), '\\') >= 0:
+        name = ""
+        inner = __TextIn(r.s[a - 1..b + 1), json = true)
+        __read(inner, name)
+        return name
+    r.s[a..b)
+
+# a number's text, its place only: empty (which no number's reader takes) when it is not one as
+# JSON writes it, or a string where the JSON should have a number
+__tx_number_at = (r: mut __TextIn):
+    __tx_word_at(r, true)
+    if not r.json or r.n1 == r.n0: return
+    if r.s[r.w0] == '"':
+        if not r.key:
+            r.n1 = r.n0
+            return
+    __tx_json_number(r)
+
+__tx_json_number = (r: mut __TextIn):
+    if r.s[r.n0] == 'N' or r.s[r.n0] == 'I' or r.n1 - r.n0 > 1 and r.s[r.n0 + 1] == 'I':
+        w = r.s[r.n0..r.n1)
+        if w == "NaN" or w == "Infinity" or w == "-Infinity": return
+    else if __json_number_end(r.s, r.n0) == r.n1: return
+    r.n1 = r.n0
 
 # (the same, its place only: r.n0 to r.n1 in r.s, no text made)
 __tx_word_at = (r: mut __TextIn, number: bool):
@@ -192,6 +229,7 @@ __tx_word_at = (r: mut __TextIn, number: bool):
                 # escaped name like any JSON string, including escaped quotes.
                 name = ""
                 __read(r, name)
+                r.escaped = true
                 r.n0 = a + 1
                 r.n1 = max(r.n0, r.i - 1)
                 return
@@ -212,6 +250,7 @@ __tx_word_at = (r: mut __TextIn, number: bool):
 
 # whether the field name just read is this one
 __tx_name_is = (r: __TextIn, name: str) -> bool:
+    if r.escaped: return __tx_span(r, r.n0, r.n1) == name
     r.n1 - r.n0 == len(name) and __mem_eq(data(r.s) + r.n0, data(name), len(name))
 
 # Before the next item of a list, map or object: in text a ',' may come before any item; in JSON
@@ -249,16 +288,34 @@ __tx_after_open = (r: __TextIn) -> bool:
 # (whether the closing mark is next; nothing is read)
 __tx_closes = (r: mut __TextIn, close: u8) -> bool:
     at = r.i
+    depth = r.depth
     closed = __tx_eat(r, close)
     r.i = at
+    r.depth = depth
     closed
 
 # (after a tuple's, vector's or variant's last value: text may end it with a ',', JSON may not)
 __tx_trail = (r: mut __TextIn):
     if not r.json: __tx_eat(r, ',')
 
-# Name( or ( : the start of a struct, the name (any: a renamed type still reads) left out
+# Name( or ( : the start of a struct, the name (any: a renamed type still reads) left out;
+# { in JSON
 __tx_open = (r: mut __TextIn):
+    if r.json:
+        if not __tx_eat(r, '{{'):
+            __tx_fail(r, "expected an object")
+            return
+        r.objects.push(r.names.len())
+        r.objects.push(r.nobjects)
+        r.nobjects += 1
+        return
+    __tx_open_vec(r)
+
+# (the same for a vector, a list in JSON)
+__tx_open_vec = (r: mut __TextIn):
+    if r.json:
+        __tx_want(r, '(')
+        return
     __tx_word_at(r, false)
     # (a generic struct's type arguments, Pair[int], if written)
     if r.n1 > r.n0 and r.i < len(r.s) and r.s[r.i] == '[':
@@ -268,14 +325,7 @@ __tx_open = (r: mut __TextIn):
             if r.s[r.i] == '[': depth += 1
             else if r.s[r.i] == ']': depth -= 1
             r.i += 1
-    if not r.json: __tx_want(r, '(')
-    else if not __tx_eat(r, '('):
-        __tx_fail(r, "expected an object")
-        return
-    if r.json:
-        r.objects.push(r.names.len())
-        r.objects.push(r.nobjects)
-        r.nobjects += 1
+    __tx_want(r, '(')
 
 # (JSON: the field name just read, if the object being read has had it already)
 __tx_twice = (r: mut __TextIn) -> bool:
@@ -288,21 +338,24 @@ __tx_twice = (r: mut __TextIn) -> bool:
             a = r.names[start + 2 * k]
             b = r.names[start + 2 * k + 1]
             if b - a == n and __mem_eq(data(r.s) + a, data(r.s) + r.n0, n): return true
+            if r.escaped and __tx_span(r, a, b) == __tx_span(r, r.n0, r.n1): return true
         r.names.push(r.n0)
         r.names.push(r.n1)
         return false
     id = r.objects[r.objects.len() - 1]
     if count == 16:
-        loop k in [0..count): r.named["{id}:{r.s[r.names[start + 2 * k]..r.names[start + 2 * k + 1])}"] = true
+        loop k in [0..count): r.named["{id}:{__tx_span(r, r.names[start + 2 * k], r.names[start + 2 * k + 1])}"] = true
         r.names.push(r.n0)
         r.names.push(r.n1)
-    not r.named.insert_if_absent("{id}:{r.s[r.n0..r.n1)}", true)
+    not r.named.insert_if_absent("{id}:{__tx_span(r, r.n0, r.n1)}", true)
 
 # the next field's name= (in r.name), or false at the closing ')'
 __tx_field = (r: mut __TextIn) -> bool:
     if len(r.err) > 0: return false
-    if not __tx_comma(r, ')', "}}"): return false
-    if __tx_eat(r, ')'):
+    close: u8 = ')'
+    if r.json: close = '}}'
+    if not __tx_comma(r, close, "}}"): return false
+    if __tx_eat(r, close):
         if r.json and r.objects.len() >= 2:
             r.names.truncate(r.objects[r.objects.len() - 2])
             r.objects.truncate(r.objects.len() - 2)
@@ -311,8 +364,11 @@ __tx_field = (r: mut __TextIn) -> bool:
         if r.json: __tx_fail(r, "expected '}}'")
         else: __tx_fail(r, "expected ')'")
         return false
+    if r.json and r.s[r.i] != '"':
+        __tx_fail_found(r, "expected a field's name in \"quotes\"")
+        return false
     __tx_word_at(r, false)
-    if r.n1 == r.n0:
+    if r.n1 == r.n0 and not r.json:
         __tx_fail(r, "expected a field's name")
         return false
     if r.json and __tx_twice(r):
@@ -336,11 +392,11 @@ __tx_kind = (r: mut __TextIn) -> int:
         w = __tx_word(r, true)
         r.i = at
         loop d in w:
-            if d == '.' or d == 'e' or d == 'n': return 3
+            if d == '.' or d == 'e' or d == 'E' or d == 'n': return 3
         return 2
     w = __tx_word(r, false)
     k = 7
-    if w == "none" or r.json and w == "null": k = 4
+    if w == "none" and not r.json or r.json and w == "null": k = 4
     else if w == "true" or w == "false": k = 5
     else if w == "inf" or w == "nan" or w == "Infinity" or w == "NaN": k = 3
     else if __tx_eat(r, '('): k = 6
@@ -351,6 +407,9 @@ __tx_kind = (r: mut __TextIn) -> int:
 # past one value of any kind (a field the struct does not have)
 __tx_skip = (r: mut __TextIn):
     __tx_space(r)
+    if r.json:
+        __tx_skip_json(r)
+        return
     depth = 0
     loop r.i < len(r.s):
         c = r.s[r.i]
@@ -365,8 +424,27 @@ __tx_skip = (r: mut __TextIn):
         else if c == ',' and depth == 0: return
         r.i += 1
 
+__tx_skip_json = (r: mut __TextIn):
+    if len(r.err) > 0: return
+    k = __tx_kind(r)
+    if k == 1:
+        s = ""
+        __read(r, s)
+    else if k == 8:
+        __tx_eat(r, '[')
+        loop len(r.err) == 0:
+            if not __tx_comma(r, ']', "]") or __tx_eat(r, ']'): break
+            __tx_skip_json(r)
+    else if k == 9:
+        __tx_open(r)
+        loop __tx_field(r): __tx_skip_json(r)
+    else if k == 4 or k == 5: __tx_word_at(r, false)
+    else:
+        __tx_number_at(r)
+        if r.n1 == r.n0: __tx_bad(r, "a value was expected")
+
 __tx_int = (r: mut __TextIn, lo: int, hi: int) -> int:
-    __tx_word_at(r, true)
+    __tx_number_at(r)
     # (plain digits, read where they are; anything else, 0x1F or 1_000, by to_int)
     s = r.s
     i = r.n0
@@ -403,7 +481,9 @@ __read = (r: mut __TextIn, x: mut u32): x = u32(__tx_int(r, 0, 0xFFFFFFFF))
 __read = (r: mut __TextIn, x: mut u16): x = u16(__tx_int(r, 0, 0xFFFF))
 __read = (r: mut __TextIn, x: mut u8): x = u8(__tx_int(r, 0, 0xFF))
 __read = (r: mut __TextIn, x: mut u64):
-    w = __tx_word(r, true)
+    __tx_number_at(r)
+    w = r.s[r.n0..r.n1)
+    if w == "-0": w = "0"
     v: u64 = 0
     loop c in w:
         if not is_digit(c) or v > 1844674407370955161 or v == 1844674407370955161 and c > '5':
@@ -414,7 +494,7 @@ __read = (r: mut __TextIn, x: mut u64):
     x = v
 
 __read = (r: mut __TextIn, x: mut f64):
-    __tx_word_at(r, true)
+    __tx_number_at(r)
     # (up to 15 digits and 22 decimals, read where they are: m / 10^e is then exactly rounded)
     s = r.s
     i = r.n0
@@ -453,9 +533,11 @@ __read = (r: mut __TextIn, x: mut f32):
     else: __tx_bad(r, "expected a number")
 
 __read = (r: mut __TextIn, x: mut bool):
+    __tx_space(r)
+    quoted = r.json and r.i < len(r.s) and r.s[r.i] == '"'
     w = __tx_word(r, false)
-    if w == "true": x = true
-    else if w == "false": x = false
+    if w == "true" and (r.key or not quoted): x = true
+    else if w == "false" and (r.key or not quoted): x = false
     else: __tx_bad(r, "expected true or false")
 
 __read = (r: mut __TextIn, x: mut str):
@@ -571,7 +653,13 @@ __read[K, V] = (r: mut __TextIn, m: mut Map[K, V]):
         k: K
         __default_init(k)
         at = r.i
+        __tx_space(r)
+        if r.json and r.i < len(r.s) and r.s[r.i] != '"':
+            __tx_fail_found(r, "expected a key in \"quotes\"")
+            return
+        r.key = true
         __read(r, k)
+        r.key = false
         if r.json and len(r.err) == 0 and m.has(k):
             r.i = at
             __tx_space(r)
