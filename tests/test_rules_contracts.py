@@ -111,6 +111,42 @@ for name, head, body, bad, good, out in (
     else:
         ACCEPTED[f'arm_{name}'] = ARMS % (f'{head} => {body}', good), out
 
+# The same of `d.get(k)` and `d.pop(k default=none)` where a sibling's length, a record's own
+# invariant or a growing table bounds the dictionary's values.
+for name, read in (('get', 'r.ids.get(3)'), ('pop', 'r.ids.pop(3 default=none)')):
+    REJECTED[f'absent_value_{name}'] = IDS % (f'let e = {read}\n    r.nodes[0]', 'R[]')
+    ACCEPTED[f'absent_value_{name}'] = IDS % (f'let e = {read}\n    if e is? none {{return 0}}\n    r.nodes[e]',
+                                              'R[[5] [3->0]]'), '5\n'
+TABLE = '''D:type = [
+    ids:dict<int64 int64> = []
+    parent:array<int64> = []
+    size:array<int64> = []
+]
+ens = (@r:D k:int64):>int64 => {
+    let e = r.ids.get(k)
+    if e isnt? none {return e}
+    let id = r.parent.length
+    r.ids[k] = id
+    r.parent.push(id)
+    r.size.push(1)
+    id
+}
+look = (r:D k:int64):>int64 => {
+    let e = r.ids.get(k)
+    %s
+}
+main = () => {
+    let r = D[]
+    printl(look(r 3))
+    ens(@r 5);
+    ens(@r 6);
+    printl(look(r 6))
+}
+'''
+REJECTED['absent_value_invariant'] = TABLE % 'r.parent[0]'
+REJECTED['absent_value_self_index'] = TABLE % 'if e is? none {return 0}\n    r.size[r.size[e]]'
+ACCEPTED['absent_value_invariant'] = TABLE % 'if e is? none {return 0}\n    r.parent[r.parent[e]]', '0\n1\n'
+
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):

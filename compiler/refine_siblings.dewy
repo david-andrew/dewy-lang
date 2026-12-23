@@ -18,8 +18,9 @@ from p"expr.dewy" import (IN last_checked)
 from p"facts.dewy" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_VALUE FACT_ROW_ELEMENTS FACT_SELF_BOUND FACT_SIB_BOUND FACT_SIB_NESTED FactProjection FactState fact_terms)
 from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed fact_try_aborted fact_try_active)
 from p"facts_plans.dewy" import (fact_component_selector)
-from p"facts_values.dewy" import (fact_domain fact_type fact_project)
+from p"facts_values.dewy" import (fact_domain fact_payload fact_type fact_project)
 from p"facts_compare.dewy" import (fact_compare fact_compare_ref)
+from p"facts_conditions.dewy" import (fact_payload_claim)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
@@ -682,7 +683,8 @@ ref_sib_lists_hold=(@s:FactState self:RefineSibWord limit:RefineSibWord):>void=>
     loop list in lists {ref_sib_hold(@s list limit)}
 }
 # An element read from a value known to hold sibling bounds: O(bounds).
-ref_sib_element_row=(@s:FactState base:RefineSibWord v:RefineSibWord):>void=>{
+# (v the payload of optional `holder`, where that is not 0: below the bound where there is one)
+ref_sib_element_row=(@s:FactState base:RefineSibWord v:RefineSibWord holder:RefineSibWord=0):>void=>{
     if ref_sib_membership(v) {return}
     let j=fact_projection_first(s base)
     loop j >=? 0 {
@@ -691,7 +693,7 @@ ref_sib_element_row=(@s:FactState base:RefineSibWord v:RefineSibWord):>void=>{
         # (a list of a field whose lists a sibling bounds: its elements are below the bound)
         if not p.element and p.selector =? FACT_SIB_NESTED {ref_sib_hold(@s v p.value)}
         if not p.element and p.selector =? FACT_SIB_BOUND {
-            fact_difference(@s v p.value 0 0)
+            if holder not=? 0 {fact_payload_claim(@s holder 'le' v p.value)} else {fact_difference(@s v p.value 0 0)}
             # (and below the bound's ceiling, which a comparison with a constant reads:
             # `let y:addr = g.targets[i]`)
             let limit=fact_bound(s p.value)
@@ -705,16 +707,18 @@ ref_sib_element_row=(@s:FactState base:RefineSibWord v:RefineSibWord):>void=>{
 ref_sib_map_read=(@s:FactState map:RefineSibWord result:RefineSibWord n:RefineSibWord):>void=>{
     if map =? 0 or result =? 0 or fact_projection_find(s map FACT_SIB_BOUND false) <? 0 {return}
     let v=result
-    if tkind(ntype(n)) =? 'opt' {v=fact_project(@s result (-4) false telem(ntype(n)))}
-    if is_int(fact_type(ntype(n))) or tkind(ntype(n)) =? 'opt' {ref_sib_element_row(@s map v)}
+    let optional=tkind(ntype(n)) =? 'opt'
+    if optional {v=fact_payload(@s result telem(ntype(n)))}
+    if is_int(fact_type(ntype(n))) or optional {ref_sib_element_row(@s map v (if optional {result} else {0}))}
 }
 # A value from `d.pop(k default=x)` or `d.get(k x)` on such a dictionary: an entry's value, or x.
 # Below each bound x is below (`none` has no value). O(bounds).
 ref_sib_default_read=(@s:FactState map:RefineSibWord result:RefineSibWord dflt:RefineSibWord given:RefineSibWord n:RefineSibWord):>void=>$unsafe {
     if map =? 0 or result =? 0 or dflt =? 0 or fact_projection_find(s map FACT_SIB_BOUND false) <? 0 {return}
     let v=result
-    if tkind(ntype(n)) =? 'opt' {v=fact_project(@s result (-4) false telem(ntype(n)))}
-    if not is_int(fact_type(ntype(n))) and tkind(ntype(n)) not=? 'opt' {return}
+    let optional=tkind(ntype(n)) =? 'opt'
+    if optional {v=fact_payload(@s result telem(ntype(n)))}
+    if not is_int(fact_type(ntype(n))) and not optional {return}
     let x=dflt
     let literal=given
     loop nodes.ptr[literal].kind =? 'conv' {literal=RefineSibWord(nodes.ptr[literal].a)}
@@ -726,7 +730,8 @@ ref_sib_default_read=(@s:FactState map:RefineSibWord result:RefineSibWord dflt:R
         let p=s.projections[j]
         j=fact_projection_after(s j)
         if p.element or p.selector not=? FACT_SIB_BOUND {continue}
-        if absent or fact_compare(s 'le' x p.value) =? 1 {fact_difference(@s v p.value 0 0)}
+        if not absent and fact_compare(s 'le' x p.value) not=? 1 {continue}
+        if optional {fact_payload_claim(@s result 'le' v p.value)} else {fact_difference(@s v p.value 0 0)}
     }
 }
 # Does every element of the value stay within the sibling bound? 1, 0 refuted, -1 unknown.
