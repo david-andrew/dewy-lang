@@ -1724,7 +1724,8 @@ A record field's elements can be valid indexes of a sibling array in the same wa
 `next:array<int64<(<? nodes.length)>>`; see the record fields below.
 
 `array<int64 length <? 10>` is a dynamic array with a checked length contract;
-`array<int64 length=10>` remains a fixed-size array. `push`, `pop`, `extend`, `clear`
+`array<int64 length=10>` remains a fixed-size array. `=?` between arrays of different
+lengths is `false`, whichever of them are fixed. `push`, `pop`, `extend`, `clear`
 and `truncate` on such a contract check the length they leave before changing the
 array, and work in place: `xs.push(v)` under `length <=? 10` needs `xs.length <=? 9`.
 `swap` keeps the length. Other length-changing operations check a private

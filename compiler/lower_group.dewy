@@ -2303,8 +2303,23 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
         if keep_left or is_slice(a) {ad=kept_operand_addr(a lt)}
         else {ad=place_addr(gen_place(a false) lt)}
         let bd:LGWord=0
-        if is_slice(b) {bd=kept_operand_addr(b lt)}
-        else {bd=place_addr(gen_place(b false) lt)}
+        if is_slice(b) {bd=kept_operand_addr(b rt_)}
+        else {bd=place_addr(gen_place(b false) rt_)}
+        # (a growable array and a fixed one: the lengths, then the elements where each keeps them)
+        if types.ptr[lt].kind not=? types.ptr[rt_].kind {
+            let grows=types.ptr[lt].kind =? 'array'
+            let ft=if grows {rt_} else {lt}
+            let arr=e_load(VI (if grows {ad} else {bd}) 0 ptr_size)
+            let r=vreg(VI)
+            e_mov(r e_iconst(0));
+            iff(e_bin('eq' VI arr_len(arr) e_iconst(fixed_len(ft))));
+            let elems=e_addi(arr 24)
+            if grows {ad=elems} else {bd=elems}
+            e_mov(r e_call2(lf_helper(HK.eq ft (if secret_compares.length =? 0 or secret_compares.get(e) =? none {0} else {2})) ad bd VI));
+            endc();
+            if op =? 'ne' {r=e_bin('xor' VI r e_iconst(1))}
+            return V(r false)
+        }
         let mode:LGWord=if secret_compares.length =? 0 or secret_compares.get(e) =? none {0} else if tkind(lt) =? 'array' and telem(lt) =? T_MATH_INT {1} else {2}
         let r=if mode not=? 0 {e_call2(lf_helper(HK.eq lt mode) ad bd VI)} else {gen_eq(lt ad bd)}
         if op =? 'ne' {r=e_bin('xor' VI r e_iconst(1))}

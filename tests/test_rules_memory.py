@@ -1179,6 +1179,72 @@ main = () => {
 }
 '''
 
+# A growable array and a fixed one of another length are unequal, as two fixed ones are
+# (compiler/binary_operator_checks.dewy, compiler/lower_group.dewy, compiler/x64_baseline.dewy).
+PROGRAMS += r'''
+### growable-and-fixed-compare = false true false false true false / true false false / true false false true false false / true false false / true false false / true false / true true false true / false false / true false / true / true 10 / false false true false true true false
+R:type = [n:string k:int]
+let calls = 0
+f = (a:array<int> b:array<int length=2>) => a =? b
+f2 = (a:array<int> b:array<int length=2>) => b not=? a
+fs = (a:array<string> b:array<string length=2>) => a =? b
+f64 = (a:array<int64> b:array<int length=2>) => a =? b
+g64 = (a:array<int> b:array<int64 length=2>) => b =? a
+fb = (a:array<uint8> b:array<uint8 length=3>) => a =? b
+fr = (a:array<R> b:array<R length=1>) => a =? b
+fn = (a:array<array<int>> b:array<array<int> length=2>) => a =? b
+fp = (a:array<bool packed=uint8> b:array<bool packed=uint8 length=3>) => a =? b
+fq = (a:array<bool> b:array<bool packed=uint8 length=3>) => a =? b
+fq2 = (a:array<bool packed=uint8> b:array<bool length=3>) => b =? a
+ff = (a:array<float64> b:array<float64 length=2>) => a =? b
+mk = ():>array<int> => {calls += 1  [1 2]}
+mf = ():>array<int length=2> => {calls = calls * 10  [1 2]}
+main = () => {
+  let k = 1
+  let xs = [1 2 3]
+  printl"{f(xs [1 2])} {f([k 2] [1 2])} {f([k 3] [1 2])} {f([] [1 2])} {f2(xs [1 2])} {f2([k 2] [1 2])}"
+  printl"{fs(["a{k}" "b"] ["a1" "b"])} {fs(["a{k}"] ["a1" "b"])} {fs(["a{k}" "c"] ["a1" "b"])}"
+  printl"{f64([1 2] [1 2])} {f64([1 2 3] [1 2])} {f64([1 5] [1 2])} {g64([1 2] [1 2])} {g64([10^30 2] [1 2])} {g64([] [1 2])}"
+  printl"{fb("abc" as array<uint8> [97 98 99])} {fb("ab{k}" as array<uint8> [97 98 99])} {fb("abcd" as array<uint8> [97 98 99])}"
+  printl"{fr([R["x{k}" 2]] [R["x1" 2]])} {fr([R["x{k}" 2] R["" 1]] [R["x1" 2]])} {fr([R["x{k}" 3]] [R["x1" 2]])}"
+  printl"{fn([[1] [2 k]] [[1] [2 1]])} {fn([[1]] [[1] [2 1]])}"
+  let bs:array<bool packed=uint8> = [true false true]
+  printl"{fp(bs [true false true])} {fq([true false true] [true false true])} {fq([true false] [true false true])} {fq2(bs [true false true])}"
+  bs.push(false)
+  printl"{fp(bs [true false true])} {fq2(bs [true false true])}"
+  bs.pop;
+  printl"{fp(bs [true false true])} {fq2(bs [true false false])}"
+  printl"{ff([1.0 0.0] [1.0 (-0.0)])}"
+  printl"{mk() =? mf()} {calls}"
+  let ys = [1 2 3]
+  let two:array<int length=2> = [1 2]
+  printl"{ys =? two} {[1 2 3] =? two} {[k 2] =? two} {two =? [1 2 3]} {ys[0..1] =? two} {two =? ys[0..1]} {ys[0..] =? two}"
+  if ys =? two {printl"{ys.length}"}
+}
+'''
+
+# The same in a constant, under an element's own equality and for a secret.
+PROGRAMS += r'''
+### growable-and-fixed-compare-constants = false true 5 / true / true false
+const a:array<int> = [1 2 3]
+const b:array<int length=2> = [1 2]
+const c = a =? b
+const d = a[0..1] =? b
+$assert not c
+h = (xs:array<int> t:array<int length=2>) => {
+  if xs =? t {return xs[1]}
+  0
+}
+Er:type=type of error & [m:string]
+R:type=[k:int w:float64  __eq__=(o:R):>bool=>k =? o.k]
+q = (x:array<R> y:array<R length=2>) => x =? y
+s = (x:secret<array<uint8>> y:array<uint8 length=4>) => x =? y
+main=()=>{printl"{c} {d} {h([1 5] [1 5])}"
+ printl"{s("abcd" as array<uint8> [97 98 99 100])}"
+ printl"{q([R[1 2.0] R[2 3.0]] [R[1 5.0] R[2 6.0]])} {q([R[1 2.0] R[2 3.0]] [R[1 5.0] R[3 6.0]])}"
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

@@ -26,7 +26,7 @@ from p"checker_state.dewy" import (psite_move psite_note)
 from p"ide_index.dewy" import (never_cascade)
 from p"index_operand_checks.dewy" import (map_presence_fn)
 from p"member_receivers.dewy" import (is_struct_like)
-from p"checks_thin_expr.dewy" import (is_map_type quantity_record_operand union_within)
+from p"checks_thin_expr.dewy" import (fixed_literal_ok is_map_type quantity_record_operand union_within)
 from p"literal_context.dewy" import (finalize_literal is_lit kid_lit)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"facts_slice_builder.dewy" import (fact_comparison_raw)
@@ -44,6 +44,7 @@ from p"checker_module_lookup.dewy" import (module_lookup)
 from p"checks_compare_hints.dewy" import (cmp_error hint_dewy_at opt_cmp_error uncalled_hint union_operand_why union_or_optional void_rec_hint)
 from p"vector_checks.dewy" import (check_vec_binary)
 from p"checker_expr.dewy" import (check_expr)
+from p"ownership_types.dewy" import (ownership_type)
 from p"coercion_queries.dewy" import (can_coerce join_types num_join)
 from p"coerce_expression.dewy" import (coerce)
 from p"integer_conversions.dewy" import (integer_constant)
@@ -702,7 +703,20 @@ br_non_numeric=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsaf
 br_fixed_binary=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsafe {
     if n <? 0 {br_noinline_hook()}
     if op not=? 'eq' and op not=? 'ne' {fatal(nodes.ptr[n].pos "operator {written_op(n op)} is not defined for {dt(ta)} and {dt(tb)} (fixed-size arrays can be compared with {op_text('eq' nodes.ptr[n].pos)} and {op_text('ne' nodes.ptr[n].pos)})")}
-    if types.ptr[ta].kind =? 'fixed' {coerce(b ta);}
+    let fixed_left=types.ptr[ta].kind =? 'fixed'
+    let ft=if fixed_left {ta} else {tb}
+    let other=if fixed_left {b} else {a}
+    let ot=if fixed_left {tb} else {ta}
+    # A growable array of another length is unequal, as a fixed one is.
+    let el=BinaryOperatorChecksWord(types.ptr[ft].elem)
+    let oel=BinaryOperatorChecksWord(types.ptr[ot].elem)
+    let same=type_eq(el oel)
+    if types.ptr[ot].kind =? 'array' and not fixed_literal_ok(other ft) and (same or br_values_comparable(el oel 0)) and not ownership_type(el) {
+        if not same or types.ptr[ot].st not=? types.ptr[ft].st {
+            coerce((if fixed_left {a} else {b}) mk_array(el));
+            return br_array_cmp(n b ntype(a) ntype(b) op)
+        }
+    } else if fixed_left {coerce(b ta);}
     else {coerce(a tb);}
     nodes.ptr[n].aux = 1
     psite_note(n)
