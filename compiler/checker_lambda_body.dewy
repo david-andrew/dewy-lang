@@ -9,7 +9,7 @@ from p"checker_block_entries.dewy" import (check_block)
 from p"checker_scope_symbols.dewy" import (new_local new_self_local scope_mark scope_reset sym_mark_now sym_reclaim cx_sync)
 from p"ast.dewy" import (NF_GENERIC NF_LANG_BODY NF_LOOPCOUNT NF_LITERAL NF_MUT NF_RECORD NF_VOID add_flag clone has_flag kid kid2 kids nkids nkids2 nodes)
 from p"ast_rest.dewy" import (lambda_captures)
-from p"check.dewy" import (LF_CAPTURE LF_MUTPARAM LF_PARAM SINK_BODY check_scopes ctxs cx fns locals sink_body_mode sink_fn sink_lambda_pack sink_no_tuple sink_want_elem sink_want_n sinks syms type_exposures)
+from p"check.dewy" import (FK_GENERATOR LF_CAPTURE LF_MUTPARAM LF_PARAM SINK_BODY check_scopes ctxs cx fns locals sink_body_mode sink_fn sink_lambda_pack sink_no_tuple sink_want_elem sink_want_n sinks syms type_exposures)
 from p"checker_bodies.dewy" import (cb_nested_binds cb_nested_exposed cb_nested_vars)
 from p"checker_place_escapes.dewy" import (returned_place)
 from p"checker_body_end.dewy" import (void_arm_end)
@@ -133,6 +133,13 @@ check_lambda_now=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord se
     fns[f].state=1
     let context = @cx
     let parent=context
+    # (a generator's body lies in the function that makes it)
+    let holder=parent
+    loop fns[ctxs[holder].inst].kind =? FK_GENERATOR {
+        fns[ctxs[holder].inst].holds_lambda=true
+        holder=ctxs[holder].parent
+    }
+    fns[ctxs[holder].inst].holds_lambda=true
     ctxs.push(FnCtx(int32<overflow='wrap'>(f) int32<overflow='wrap'>(parent) 0 false 0 ctxs[parent].mod ctxs[parent].floor))
     context=LambdaBodyWord(ctxs.length) - 1
     cx_sync()

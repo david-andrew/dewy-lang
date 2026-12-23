@@ -113,3 +113,36 @@ def test_callback_specialization_resolves_body(compiler, tmp_path, release):
         # Environment destruction can still use a void indirect drop helper.
         assert not any('calli ' in line and 'ty=0' in line for line in main.splitlines())
     assert all('calli ' not in f for f in versions)
+
+
+HELD = '''$runtime_checks
+
+Callback:type=(x:int64):>int64
+visit = (callback:Callback n:int64):>int64 => {
+    let s = 0
+    loop i in [0..n) { s += callback(i) }
+    s
+}
+in_function = (k:int64):>int64 => visit((x:int64):>int64 => x + k 3)
+in_generator = (k:int64):>generator<int64> => lazy {
+    loop i in [0..k) { visit((x:int64):>int64 => x * k + i 4) }
+}
+in_literal = (k:int64):>int64 => {
+    let f = (n:int64):>int64 => visit((x:int64):>int64 => x - k n)
+    f(5)
+}
+main = () => { printl"{in_function(2)} {[loop x in in_generator(3) x]} {in_literal(1)}" }
+'''
+
+
+def test_a_literal_is_known_in_each_kind_of_body(compiler, tmp_path):
+    """compiler/callback_ops.dewy reads only the bodies checker_lambda_body.dewy marked as holding
+    a literal (checker_state.dewy's holds_lambda): a function's, a generator's and another literal's."""
+    source, out = tmp_path / 'held.dewy', tmp_path / 'held'
+    source.write_text(HELD)
+    built = subprocess.run([compiler, 'build', source, '--ir', '-o', out], capture_output=True, text=True, timeout=patience(30))
+    assert built.returncode == 0, built.stderr
+    assert len([line for line in built.stdout.splitlines() if line.startswith('fn f_visit_') and '_callback_' in line]) == 3
+    subprocess.run([compiler, 'build', source, '-o', out], check=True, timeout=patience(30))
+    ran = subprocess.run([out], capture_output=True, text=True, timeout=patience(15))
+    assert ran.stdout == '9 [18 22 26] 5\n', ran.stdout + ran.stderr

@@ -112,7 +112,7 @@ chain = (depth: int) -> int:
         n = p
     n
 fn_of = (kind: int, decl: int, body: int, params: int[]) -> int:
-    fns.push(FnInst(kind=i32(kind), decl=i32(decl), body=i32(body), params=params, sym="f{fns.len()}"))
+    fns.push(FnInst(kind=i32(kind), decl=i32(decl), body=i32(body), params=params, sym="f{fns.len()}", holds_lambda=true))
     fns.len() - 1
 lam = (f: int) -> int:
     n = fresh(.lambda)
