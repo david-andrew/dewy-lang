@@ -1,0 +1,51 @@
+# Bytes, choices, fields and elements of a variable that a later argument replaces; nothing is left allocated.
+from p"@lib/core/rt.jo" import (alloc_count)
+let S:string="str{0}"
+let O:string|none="opt{0}"
+let U:string|int64="uni{0}"
+let A:array<string>=["a{0}" "b{0}"]
+R:type=[s:string t:string?]
+let G=R["r{0}" "rt{0}"]
+let c:int64=0
+nw=():>int64=>{
+    c=(c+1)%1000
+    S="STR{c}"; O="OPT{c}"; U="UNI{c}"; A=["A{c}"]; G=R["R{c}" "RT{c}"]
+    let t=[loop i in [0..20) "junk{i}{c}"]
+    t.length
+}
+s1=(s:string n:int64):>string=>"{s}/{n}"
+o1=(s:string|none n:int64):>string=>"{s}/{n}"
+u1=(s:string|int64 n:int64):>string=>"{s}/{n}"
+a1=(s:array<string> n:int64):>string=>"{s}/{n}"
+b1=(s:array<uint8> n:int64):>string=>"{s}/{n}"
+rst=():>void=>{ S="str{0}"; O="opt{0}"; U="uni{0}"; A=["a{0}" "b{0}"]; G=R["r{0}" "rt{0}"] }
+work=(k:bool):>void=>{
+    rst(); printl(s1(if k {S} else {"no{c}"} nw()))
+    rst(); printl(s1({S} nw()))
+    rst(); printl(o1(S nw()))
+    rst(); printl(u1(S nw()))
+    rst(); if O not=? none {printl(o1(O nw()))}
+    rst(); printl(o1(O nw()))
+    rst(); printl(s1(O ?? "none" nw()))
+    rst(); printl(u1(U nw()))
+    rst(); printl(a1(A nw()))
+    rst(); if A.length >? 1 {printl(s1(A[1] nw()))}
+    rst(); printl(s1(G.s nw()))
+    rst(); printl(b1(G.s as array<uint8> nw()))
+    rst(); printl(s1(G.t ?? "x" nw()))
+    rst(); printl(s1(if k {if c >? 5000 {"a"} else {G.s}} else {S} nw()))
+    rst(); printl("{S as array<uint8>} {nw()} {S}")
+    rst(); let b=S as array<uint8>; nw(); printl"{b}"
+    rst(); loop q in (S as array<uint8>) {nw(); print"{q} "}
+    printl""
+    rst(); printl"{[S as array<uint8> [nw() as uint8]]}"
+    rst(); printl(a1([S "k{nw()}" S] nw()))
+}
+main=():>void=>{
+    work(true)
+    rst()
+    let a0=alloc_count
+    work(true)
+    rst()
+    printl"left {alloc_count-a0}"
+}

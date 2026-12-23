@@ -1,0 +1,152 @@
+# A value read before a later part of its statement, a callback or a defer replaces the variable it is in.
+$runtime_checks
+P:type=[s:string xs:array<string> n:int64 o:string? big:int]
+start=():>P=>P["s{1}" ["x{1}" "y{2}" "z{3}"] 7 "opt{1}" 2^90 + 1]
+let G=start()
+let S:string="str{0}"
+let A:array<string>=["a{0}" "b{0}"]
+let I:array<int64>=[1 2 3]
+let D:dict<string string>=['k' -> "v{0}"]
+let O:string?="some{0}"
+let U:string|int64|array<string>=["u{0}" "w{0}"]
+let B:int=2^80
+let F:(():>string)=()=>"fn0"
+let count:int64=0
+fill_=(n:int64):>array<string>=>[loop i in [0..n) "junk{i}{n}"]
+nw=():>int64=>{
+    count+=1
+    G=P["S{count}" ["X{count}"] count none 2^91 + count]
+    S="STR{count}"
+    A=["A{count}" "B{count}" "C{count}"]
+    I=[count * 100 5 5 5 5 5 5 5]
+    D=['k' -> "V{count}" 'j' -> "W{count}"]
+    O="SOME{count}"
+    U="U{count}"
+    B=2^85 + count
+    let c="fn{count}"
+    F=()=>c
+    let t=fill_(20)
+    t.length + count - 20
+}
+reset=():>void=>{
+    G=start()
+    S="str{0}"
+    A=["a{0}" "b{0}"]
+    I=[1 2 3]
+    D=['k' -> "v{0}"]
+    O="some{0}"
+    U=["u{0}" "w{0}"]
+    B=2^80
+    F=()=>"fn0"
+}
+ns=():>string=>"n{nw()}"
+na=():>array<string>=>["n{nw()}"]
+ni=():>array<int64>=>[nw()]
+nb=():>bool=>nw() >? 0
+nB=():>int=>2^81 + nw()
+dS=():>string=>{ defer {nw();}
+ S }
+dA=():>array<string>=>{ defer {nw();}
+ return A }
+dA0=():>string=>{ defer {nw();}
+ return A[0] }
+dG=():>P=>{ defer {nw();}
+ return G }
+dGx=():>array<string>=>{ defer {nw();}
+ G.xs }
+dO=():>string?=>{ defer {nw();}
+ O }
+dU=():>string|int64|array<string>=>{ defer {nw();}
+ return U }
+dD=():>dict<string string>=>{ defer {nw();}
+ D }
+dT=():>(string array<string>)=>{ defer {nw();}
+ return (S A) }
+dB=():>int=>{ defer {nw();}
+ B }
+vals=():>array<string>=>["{nw()}" "2"]
+main=():>void=>{
+    loop round in [0..2) {
+        reset()
+        printl(dS() dA() dA0() dG().s dGx())
+        printl(dO() ?? "none" dD() dB())
+        match dU() { s:string => printl(s) i:int64 => printl(i) x:array<string> => printl(x) }
+        let (ta tb)=dT()
+        printl(ta tb)
+        reset()
+        A[0]=ns()
+        printl(A)
+        G.s=ns()
+        printl(G.s G.xs)
+        G.xs[0]=ns()
+        printl(G.s G.xs)
+        D[S]=ns()
+        printl(D.length)
+        loop [k v] in D {print("{k}={v} ")}
+        D[ns()]=S
+        loop [k v] in D {print("{k}={v} ")}
+        printl("")
+        if I.length >? 3 { I[nw() % 2]+=nw() }
+        printl(I)
+        O=ns()
+        printl(O ?? "?")
+        S="{S}{nw()}{S}"
+        printl(S)
+        A=[A... "{nw()}"]
+        printl(A)
+        reset()
+        printl([loop x in A "{x}{nw()}"] A)
+        printl([loop x in G.xs "{x}{nw()}"])
+        printl([loop c in S "{c}{nw()}"])
+        printl([loop x in A[1..] "{x}{nw()}"])
+        printl([loop [k v] in D "{k}{v}{nw()}"])
+        printl([loop i in [0..A.length) "{i}{nw()}"])
+        reset()
+        printl([loop x in A and i in 0.. "{i}{x}{nw()}"])
+        printl([loop x in A and y in I "{x}{y}{nw()}"])
+        reset()
+        let n:int64=0
+        loop S.length >? 0 and n <? 3 { printl(S nw() S)
+         n+=1 }
+        loop x in A { loop y in A { print("{x}{y}{nw()} ") } }
+        printl("")
+        reset()
+        printl(A.reduce(S (x:string y:string)=>"{x}{y}{nw()}"))
+        printl(A.any((x:string)=>nw() <? 0 or x.length =? 9) A.all((x:string)=>nw() >? 0 and x.length <? 9))
+        printl(A.min_by((x:string)=>nw() - 2 * x.length) A.max_by((x:string)=>nw()))
+        printl(A.index_of(ns()) ?? -1)
+        printl(S.split(ns()) S.find(ns()) ?? -1)
+        printl(S in? vals() S in? A)
+        printl(D.get(S) ?? "none" D.get('k') ?? ns() D.get('k') ?? ns())
+        printl(D.keys nw() D.keys D.values nw() D.values)
+        reset()
+        match A { (a b) => {printl(a nw() b)} _ => {printl("other")} }
+        match G { [s xs] => {printl(s nw() xs s)} }
+        match S { "str0" => {printl(S nw() S)} _ => {printl("other")} }
+        if A.length >? 1 { let (a ...rest)=A
+         printl(a nw() rest A) }
+        let f1=()=>"{S}{A}"
+        printl(f1() nw() f1())
+        let s0=S
+        let a0=A
+        let g0=G
+        nw();
+        printl(s0 a0 g0.s g0.xs)
+        printl(S.length + nw() + S.length A.length * nw() + A.length)
+        printl(S[..2] nw() S[2..])
+        printl(S.upper ns() S.lower)
+        printl(A[0][1..] ns() A[A.length - 1])
+        A.each((x:string)=>{ print("{x}{nw()}{x} ") })
+        printl(A.group_by((x:string)=>"{x[..1]}{nw()}"))
+        printl(A.find((x:string)=>nw() >? 0 and x.length >? 1) ?? "none" A.find_index((x:string)=>nw() >? 0 and x.length >? 90) A.count((x:string)=>nw() >? 0))
+        printl(A.unique ns() A.reversed)
+        reset()
+        let local=A
+        local.sort(key=(x:string)=>"{S}{nw()}{x}")
+        printl(local A)
+        local.retain((x:string)=>x =? A[0] or nw() >? 0)
+        printl(local)
+        printl(A.sorted_with((x:string y:string)=>x.length + nw() <? y.length + nw()))
+        printl(count)
+    }
+}

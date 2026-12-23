@@ -212,7 +212,13 @@ la_writes_may_alias=(gs:array<int64> rn:LAWord):>bool=>$unsafe {
     }
     false
 }
-borrow_may_change=(a:LAWord args:array<int64> i:LAWord callee:LAWord):>bool=>$unsafe {
+borrow_may_change=(a0:LAWord args:array<int64> i:LAWord callee:LAWord):>bool=>$unsafe {
+    # (a checked refinement, a text's bytes, and a conversion with nothing to convert hand on
+    # the same value)
+    let a=a0
+    loop nodes.ptr[a].kind =? 'cast' or nodes.ptr[a].kind =? 'conv' and (nodes.ptr[a].aux =? int32(0) or nodes.ptr[a].aux =? int32(12) or nodes.ptr[a].aux =? int32(14)) or nodes.ptr[a].kind =? 'intrinsic' and nodes.ptr[a].aux =? int32(int64(IN.to_bytes)) {
+        a=if nodes.ptr[a].kind =? 'intrinsic' {kid(a 0)} else {LAWord(nodes.ptr[a].a)}
+    }
     let n=place_var(a)
     if n =? 0 {return false}
     let heap_place=pw_heap

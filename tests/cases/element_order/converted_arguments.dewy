@@ -1,0 +1,35 @@
+# An argument of a wider or refined type, or a text as bytes, whose variable a later argument or the call replaces.
+$runtime_checks
+let S:string="str{0}"
+let A:array<string>=["a{0}" "b{0}"]
+let D:dict<string string>=['k' -> "v{0}"]
+let W:array<uint8>=[1 2 3]
+let c:int64=0
+nw=():>int64=>{ c+=1; S="STR{c}"; A=["A{c}" "B{c}" "C{c}"]; D=['k' -> "V{c}"]; W=[c as uint8 9 9 9]; let t=[loop i in [0..20) "junk{i}{c}"]; t.length + c - 20 }
+
+Pair:type=[a:string b:array<string>]
+o1=(s:string? n:int64):>string=>"{s ?? "none"}/{n}"
+u1=(s:string|int64|array<string> n:int64):>string=>match s { x:string => "s{x}{n}" i:int64 => "i{i}" a:array<string> => "{a}{n}" }
+r1=(s:array<string length >? 1> n:int64):>string=>"{s}/{n}"
+
+r3=(xs:array<string length >? 1> f:(():>int64)):>string=>{
+ let x=xs[0]
+ let k=f()
+ "{x}{k}{xs[1]}{xs}" }
+r4=(d:dict<string string> f:(():>int64)):>string=>{
+ let k=f()
+ "{d}{k}" }
+b1=(b:array<uint8> n:int64):>string=>"{b}/{n}"
+p1=(p:Pair n:int64):>string=>"{p.a}{p.b}/{n}"
+main=():>void=>{
+    loop i in [0..2) {
+        printl(o1(S nw()) u1(S nw()) u1(A nw()))
+        printl(r1(A nw()) r3(A @nw) r3(A ()=>nw()) r4(D @nw))
+        printl(b1(S as array<uint8> nw()) b1(W nw()))
+        printl(p1(Pair[S A] nw()))
+        let q=Pair[S A]
+        printl(p1(q nw()) q.a q.b)
+        let xs:array<array<string>>=[A A]
+        printl(r3(xs[0] ()=>nw()) xs)
+    }
+}
