@@ -14,7 +14,7 @@ from p"refine_metadata.dewy" import (representation_type str_set_of)
 from p"checker_call_queries.dewy" import (save_call_order)
 from p"refine.dewy" import (refine_active refine_compared_node str_sets)
 from p"refine_strings.dewy" import (ref_str_set_index)
-from p"unit_ops.dewy" import (quantity_binary quantity_int_promotes)
+from p"unit_ops.dewy" import (quantity_binary quantity_dimension quantity_int_promotes)
 from p"time_grid_types.dewy" import (duration_as_time_expr is_stored_duration)
 from p"units.dewy" import (quantity_base quantity_left_literal quantity_right_literal)
 from p"check_metadata.dewy" import (dewy_op_text op_text written_op)
@@ -231,6 +231,49 @@ eq_atoms_overlap=(ma:int64 mb:int64):>bool=>$unsafe {
     false
 }
 
+# Whether two alternatives of different types can hold values that compare equal, or would once
+# converted: numbers, arrays, tuples and quantities whose representations differ, which their
+# tags would call unequal (`int?` holding 5 beside `float64?` holding 5.0). Types that a common
+# alternative joins (eq_atoms_overlap) are no such pair at the top. O(type depth and arity).
+eq_unjoined=(ma:int64 mb:int64 depth:int64):>bool=>$unsafe {
+    if depth >? 8 or type_eq(ma mb) {return false}
+    let ra=representation_type(ma)
+    let rb=representation_type(mb)
+    if depth >? 0 and eq_atoms_overlap(ra rb) {return true}
+    if type_eq(ra rb) {return false}
+    if eq_is_number(ra) and eq_is_number(rb) {return not (is_int(ra) and is_int(rb))}
+    let ka=tkind(ra)
+    let kb=tkind(rb)
+    if (ka =? 'array' or ka =? 'fixed') and (kb =? 'array' or kb =? 'fixed') {
+        return type_eq(telem(ra) telem(rb)) or eq_unjoined(telem(ra) telem(rb) depth + 1)
+    }
+    if ka =? 'tuple' and kb =? 'tuple' {
+        if types.ptr[ra].nargs not=? types.ptr[rb].nargs {return false}
+        loop i in [0..BinaryOperatorChecksWord(types.ptr[ra].nargs)) {
+            if not type_eq(targ(ra i) targ(rb i)) and not eq_unjoined(targ(ra i) targ(rb i) depth + 1) {return false}
+        }
+        return true
+    }
+    ka =? 'quantity' and kb =? 'quantity' and quantity_dimension(ra) =? quantity_dimension(rb)
+}
+eq_is_number=(t:int64):>bool=>{is_numeric(t) or bundled_rational_type(t) or bundled_bigint_type(t)}
+# Whether some alternative of each side has no counterpart of its own type on the other, while
+# the two could hold equal values: comparing tags would say false for equal values.
+# O(|alts_a| * |alts_b| * (|alts_a| + |alts_b|)).
+eq_tags_mislead=(alts_a:array<int64> alts_b:array<int64>):>bool=>{
+    loop ma in alts_a {
+        loop mb in alts_b {
+            if not eq_unjoined(ma mb 0) {continue}
+            let met=false
+            loop m in alts_b {if eq_atoms_overlap(ma m) {met=true; break}}
+            if met {continue}
+            loop m in alts_a {if eq_atoms_overlap(m mb) {met=true; break}}
+            if not met {return true}
+        }
+    }
+    false
+}
+
 # Build a `match` over a union expression so each arm's leaf value coerces cleanly to `to`.
 eq_build_union_match=(subject:int64 source_union:int64 pos:int64):>int64=>$unsafe {
     let si=BinaryOperatorChecksWord(types.ptr[source_union].st)
@@ -371,6 +414,10 @@ eq_prepare_overlap=(n:int64 @a:int64 @b:int64 @ta:int64 @tb:int64):>bool=>$unsaf
         }
     }
     if not overlaps {return false}
+    if eq_tags_mislead(alts_a alts_b) {
+        err_notes.push([-1 "help: equal values of these types could be held as different members: narrow both sides to the types to compare first, and convert one where they differ"])
+        cmp_error(n ta tb)
+    }
     # Normalize overlapping alternatives to canonical, pairwise-disjoint representations
     # so equal Dewy values always compare with matching tags and representations.
     let all:array<int64>=[]
