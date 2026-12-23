@@ -4,7 +4,8 @@ read before a call that changes it, shifts by the width or more, literals above 
 of NaN or with the bounds the wrong way round, plain integers' arithmetic, and loops to their type's last value.
 
 What a shader cannot check is proven in every stage: compiler/exact_cold_walk.dewy and
-exact_fact_transfer.dewy (ranges), intrinsic_expressions.dewy (a shader's functions). The translators are compiler/glsl_ops.dewy, spirv_stmts.dewy, spirv_emit.dewy, glsl_stmts.dewy, glsl_emit.dewy,
+exact_fact_transfer.dewy (ranges), intrinsic_expressions.dewy (a shader's functions) and float_ops.dewy
+(conversions). The translators are compiler/glsl_ops.dewy, spirv_stmts.dewy, spirv_emit.dewy, glsl_stmts.dewy, glsl_emit.dewy,
 msl_stmts.dewy and msl_emit.dewy; Metal's text is only read here, since running it needs Apple hardware."""
 import re
 import shutil
@@ -72,6 +73,11 @@ UNPROVEN = {
     'divisor': ('return float32(int32(100//near(x)))', 'cannot prove divisor is nonzero'),
     'remainder': ('return float32(int32(100%near(x)))', 'cannot prove divisor is nonzero'),
 }
+UNPROVEN_CONVERSIONS = {
+    'conversion': ('return float32(int32(x*3e9))', 'cannot prove `x*3e9` fits in int32'),
+    'conversion in a function the CPU runs too': ('return float32(twice(x))', 'cannot prove `x*2.0` fits in int32'),
+    'rational': ('if rational(x) >? 2 {return 1.0}; return 0.0', 'fits in rational'),
+}
 PROVEN = """let i=near(x)
     let xs:array<int32 length=4>=[1 2 3 4]
     let r=0
@@ -124,6 +130,33 @@ def test_obligations_are_proven_in_every_stage(compiler, tmp_path, name, stage):
 def test_guarded_obligations_build_in_every_stage(compiler, tmp_path, stage):  # noqa: F811
     built = build(compiler, tmp_path, staged(stage, PROVEN) + 'main=()=>{ run() }\n')
     assert built.returncode == 0, built.stdout + built.stderr
+
+
+@pytest.mark.parametrize('stage', ['vertex', 'fragment', 'compute'])
+@pytest.mark.parametrize('name', UNPROVEN_CONVERSIONS)
+def test_conversions_are_proven_in_every_stage(compiler, tmp_path, name, stage):  # noqa: F811
+    """compiler/float_ops.dewy decides conversions after the facts, by a walk of its own."""
+    body, message = UNPROVEN_CONVERSIONS[name]
+    text = staged(stage, body) + """twice=(x:float32):>int32=>int32(x*2.0)
+main=()=>{ run(); printl(twice(1.5)) }
+"""
+    built = build(compiler, tmp_path, text)
+    assert built.returncode != 0 and message in built.stderr, built.stdout + built.stderr
+    assert 'a shader cannot run a check' in built.stderr and '$runtime_assert {' not in built.stderr, built.stderr
+
+
+def test_cpu_code_beside_gpu_code_keeps_its_checks(compiler, tmp_path):  # noqa: F811
+    """Functions before and after a GPU function still put their conversions off to run time."""
+    text = 'before=(x:float32):>int32=>int32(x*3e9)\n' + staged('compute', PROVEN).replace('$runtime_checks\n', '')
+    text = '$runtime_checks\n' + text + """after=(x:float32):>int32=>int32(x*3e9)
+main=()=>{ run(); printl(before(0.5)); printl(after(0.5)); printl(after(2.0)) }
+"""
+    built = build(compiler, tmp_path, text)
+    assert built.returncode == 0, built.stdout + built.stderr
+    ran = subprocess.run([tmp_path / 'program'], env=dict(_env(), DEWY_SOFTWARE='1'), capture_output=True, text=True,
+                         timeout=patience(60))
+    assert ran.stdout.splitlines()[1:] == ['1500000000', '1500000000'] and ran.returncode != 0, ran.stdout + ran.stderr
+    assert 'the float is above the int32 range' in ran.stderr, ran.stderr
 
 
 @pytest.mark.parametrize('target', ['x86_64-linux', 'aarch64-mac', 'wasm32'])

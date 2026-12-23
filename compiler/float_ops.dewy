@@ -22,6 +22,7 @@ from p"facts.dewy" import (fact_retry_owner FactState fact_owner fact_speculatin
 from p"facts_values.dewy" import (fact_domain fact_type)
 from p"facts_compare.dewy" import (fact_open_endpoint)
 from p"facts_value_queries.dewy" import (fact_bound)
+from p"exact.dewy" import (exact_shader_owners)
 from p"floats.dewy" import (FF_ENTER FF_ENTER_INF FF_INF FF_MAX FF_NAN FF_RATIONAL FK_EACH FK_ELEMENT FK_KEY FR ff_assume ff_callers ff_checks ff_checks_any ff_conversions ff_direct ff_env ff_files ff_fn ff_indirect ff_int_proven ff_integer_bounds ff_keys ff_operands ff_owners ff_probe ff_probing ff_ranged ff_ranging float_keys float_keys_any key_float_types)
 from p"ir.dewy" import (VF VI VS)
 from p"ir_builders.dewy" import (e_addi e_bin e_fconst e_iconst e_mov e_un emit vreg)
@@ -931,7 +932,7 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
             let x=args[0]
             let proven=not x.nan and not ff_may_inf(x)
             if ff_probing {ff_probe[n]=(ff_probe.get(n) ?? true) and proven}
-            else if not proven and ff_conversions.has(ff_fn) and dewy_at(nodes.ptr[n].pos) and dir_panics_demanded() {
+            else if not proven and ff_conversions.has(ff_fn) and dewy_at(nodes.ptr[n].pos) and (dir_panics_demanded() or ff_shader(ff_fn)) {
                 ff_rational_obligation(n c x)
             }
             return ff_top()
@@ -1668,7 +1669,7 @@ ff_conv=(n:FloatWord):>FR=>$unsafe {
         let proven=not x.nan and ff_int_fits(x prune(to))
         if proven and to not=? T_MATH_INT {ff_int_proven[n]=true}
         if ff_probing {ff_probe[n]=(ff_probe.get(n) ?? true) and proven}
-        else if not proven and ff_conversions.has(ff_fn) and dewy_at(nodes.ptr[n].pos) and dir_panics_demanded() {ff_int_obligation(n prune(to) x)}
+        else if not proven and ff_conversions.has(ff_fn) and dewy_at(nodes.ptr[n].pos) and (dir_panics_demanded() or ff_shader(ff_fn)) {ff_int_obligation(n prune(to) x)}
         return ff_top()
     }
     if (cv =? int32(int64(CV.opt)) or cv =? int32(int64(CV.explicit_copy)) or cv =? int32(int64(CV.refinement)) or cv =? int32(int64(CV.quantity_const)) or cv =? int32(int64(CV.promote)) or cv =? int32(int64(CV.none_))) and ff_float_or_opt(ntype(a)) {return x}
@@ -1742,7 +1743,7 @@ ff_int_obligation=(n:FloatWord to:FloatWord x:FR):>void=>$unsafe {
     else if text not=? "" {err_notes.push([(-1) "help: check it first (`if {guard} …`)"])}
     else {err_notes.push([(-1) "help: bind it to `x` first and check `if {guard} …`"])}
     if to not=? T_MATH_INT and not may_nan and not may_inf {err_notes.push([(-1) "help: or keep it an `int`"])}
-    if text not=? "" and not is_call and not wit_forbids_panics(ff_fn) {err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {guard}`"])}
+    if text not=? "" and not is_call and not ff_shader(ff_fn) and not wit_forbids_panics(ff_fn) {err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {guard}`"])}
     fatal(nodes.ptr[n].pos claim);
 }
 # An unproven `rational(float)` conversion: NaN and infinity have no exact fraction.
@@ -1765,14 +1766,18 @@ ff_rational_obligation=(n:FloatWord operand:FloatWord x:FR):>void=>$unsafe {
     if is_call {err_notes.push([(-1) "help: bind it first (`let v = {text}`), then check `if {guard} …` and convert `v`"])}
     else if text not=? "" {err_notes.push([(-1) "help: check it first (`if {guard} …`)"])}
     else {err_notes.push([(-1) "help: bind it to `x` first and check `if {guard} …`"])}
-    if text not=? "" and not is_call and not wit_forbids_panics(ff_fn) {err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {guard}`"])}
+    if text not=? "" and not is_call and not ff_shader(ff_fn) and not wit_forbids_panics(ff_fn) {err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {guard}`"])}
     fatal(nodes.ptr[n].pos claim);
 }
+# A GPU function, whose conversions are proven even under `$runtime_checks`: a shader cannot
+# run a check. O(1); without GPU code one length.
+ff_shader=(f:FloatWord):>bool=>exact_shader_owners.length >? 0 and exact_shader_owners.has(f)
 # After checking: walk the functions in `$no_nan`/`$no_inf` scopes, and those
-# converting a float to an integer where obligations are demanded.
+# converting a float to an integer where obligations are demanded or in GPU code.
 floats_after_facts=():>void=>$unsafe {
     floats_reset()
-    let conversions=ff_conversions.length >? 0 and dir_panics_demanded()
+    let demanded=dir_panics_demanded()
+    let conversions=ff_conversions.length >? 0 and (demanded or exact_shader_owners.length >? 0)
     if not dir_floats_any and not conversions and ff_record_keys.length =? 0 {return}
     ff_files=dict<int64 bool>()
     ff_owners=dict<int64 bool>()
@@ -1790,11 +1795,16 @@ floats_after_facts=():>void=>$unsafe {
         if pos_in_lib(p) and dir_code_inst(f) =? 0 {continue}
         dir_code_owner=f
         ff_assume=ff_mode_at(p)
-        if not ff_callers.has(f) and not (conversions and ff_conversions.has(f)) {
+        let shader=ff_shader(f)
+        if not ff_callers.has(f) and not (conversions and ff_conversions.has(f) and (demanded or shader)) {
             if ff_assume =? 0 and not ff_files.has(pos_file(p)) {continue}
             if ff_assume =? 0 and not ff_owners.has(f) {continue}
         }
+        # (the owner tells dir_defer that this is GPU code: no check is kept for it)
+        let saved_owner=fact_owner
+        if shader {fact_owner=f}
         ff_walk(f)
+        fact_owner=saved_owner
     }
     loop [key pending] in ff_record_keys {
         if ff_record_checked.get(key) ?? false {continue}
