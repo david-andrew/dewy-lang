@@ -665,6 +665,33 @@ run = ():>void => {
 }
 ''').replace('run = ', OWNER + 'run = ')
 
+# `[a b] = [b a]` exchanges two owners, each still dropped once (compiler/lower_group.dewy); a
+# target that may not be replaced is refused as in `a = b` (compiler/ownership_checks.dewy).
+PROGRAMS += (r'''
+### exchange-owners = 2 1 / 2 1 / 0 0
+run = ():>void => {
+    let a = mk(1)
+    let b = mk(2)
+    [a b] = [b a]
+    printl("{a.id} {b.id}")
+}
+### exchange-in-a-loop = 2 1 4 / 2 1 4 / 0 0
+run = ():>void => {
+    let a = mk(1)
+    let b = mk(2)
+    let n:int64 = 0
+    loop i in [0..5) {[a n b] = [b i a]}
+    [_ n] = [mk(3) n]
+    printl("{a.id} {b.id} {n}")
+}
+### exchange-lent-owner ! cannot replace a borrowed owner
+other = (@a:O b:O):>void => {[a b] = [b a]}
+run = ():>void => {
+    let a = mk(1)
+    other(@a mk(2))
+}
+''').replace('run = ', OWNER + 'run = ')
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

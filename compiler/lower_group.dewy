@@ -7085,12 +7085,23 @@ gen_assign=(s:LGWord):>void=>$unsafe {
     if aux =? 1 {
         let tt=prune(ntype(LGWord(nodes.ptr[s].b)))
         let val=gen_owned(LGWord(nodes.ptr[s].b))
+        let parts=ownership_type(tt) and val.slot >=? 0
         loop i in [0..LGWord(types.ptr[tt].nargs)) {
             let el=targ(tt i)
             let tg=kid(a i)
             let ea=e_addi(val.v tuple_off(tt i))
-            if nodes.ptr[tg].kind =? 'hole' {drop_at(ea el);}
-            else {assign_to(tg el load_val(el ea 0));}
+            let owner=parts and ownership_type(el)
+            if parts {owner_forget_field(val.slot "{i}/");}
+            if nodes.ptr[tg].kind =? 'hole' {
+                if owner {e_call1(lf_helper(HK.drop el 0) ea -1);}
+                else {drop_at(ea el);}
+            }
+            else {
+                let part=load_val(el ea 0)
+                # (an owner leaves the tuple's cleanup for its own until its place holds it)
+                if owner {part=owner_value(V(part true) el).v}
+                assign_to(tg el part);
+            }
         }
         return
     }

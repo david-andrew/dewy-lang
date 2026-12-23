@@ -99,6 +99,16 @@ ownership_defer_conflict=(f:CWord):>bool=>$unsafe {
     }
     false
 }
+# An owner replaced by an assignment: its place must be one whose old value's cleanup is known.
+oc_replaced=(n:CWord target:CWord):>void=>$unsafe {
+    if nodes.ptr[target].kind =? 'hole' or not ownership_type(oc_ntype(target)) {return}
+    if nodes.ptr[target].kind =? 'ident' and CWord(nodes.ptr[target].aux) =? 1 { # (aux: the frozen SK.local ordinal)
+        let l=CWord(nodes.ptr[target].sym)
+        if CWord(locals.ptr[l].flags) & (LF_MUTPARAM | LF_ALIAS | LF_BYREF | LF_CAPTURE) not=? 0 {oc_fail(n "cannot replace a borrowed owner")}
+    } else if nodes.ptr[target].kind not=? 'index' or ow_kind(oc_ntype(CWord(nodes.ptr[target].a))) not=? 'array' {
+        oc_fail(n "owner replacement requires a whole local or growable array element")
+    }
+}
 oc_guard=(name:string):>bool=>$unsafe {
     let bytes=name as array<uint8>
     let prefix="$guard" as array<uint8>
@@ -150,14 +160,11 @@ ownership_validate_node=(n:CWord f:CWord):>void=>$unsafe {
             oc_fail(n "an owner requires completed construction before registration")
         }
     }
-    if k =? 'assign' and ownership_type(oc_ntype(CWord(nodes.ptr[n].a))) {
+    if k =? 'assign' {
         let target=CWord(nodes.ptr[n].a)
-        if nodes.ptr[target].kind =? 'ident' and CWord(nodes.ptr[target].aux) =? 1 { # (aux: the frozen SK.local ordinal)
-            let l=CWord(nodes.ptr[target].sym)
-            if CWord(locals.ptr[l].flags) & (LF_MUTPARAM | LF_ALIAS | LF_BYREF | LF_CAPTURE) not=? 0 {oc_fail(n "cannot replace a borrowed owner")}
-        } else if nodes.ptr[target].kind not=? 'index' or ow_kind(oc_ntype(CWord(nodes.ptr[target].a))) not=? 'array' {
-            oc_fail(n "owner replacement requires a whole local or growable array element")
-        }
+        # (aux 1: `[a b] = ...`, whose targets are each replaced)
+        if CWord(nodes.ptr[n].aux) =? 1 {loop i in [0..oc_nkids(target)) {oc_replaced(n oc_kid(target i))}}
+        else if ownership_type(oc_ntype(target)) {oc_replaced(n target)}
     }
     # 1788: compiler settings cleanup; like task cleanup (17), it borrows no owner.
     if k =? 'defer_' and node_aux2(nodes.ptr[n].op_ext) not=? 17 and node_aux2(nodes.ptr[n].op_ext) not=? 1788 and CWord(fns.ptr[f].kind) not=? FK_GENERATOR and f in? ownership_functions and ownership_defer_conflict(f) {
