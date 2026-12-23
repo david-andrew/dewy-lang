@@ -3,12 +3,13 @@ from p"iterable_parameters.dewy" import (IT_PARAM iterable_decl iterable_reset i
 from p"intrinsic_expressions.dewy" import (allocation_dimensions fill_annotated_targ fill_value_check shaped_row_arguments)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"member_receivers.dewy" import (is_dewy_range_type)
-from p"call_lookup_context.dewy" import (ci decl_in_prelude)
+from p"call_lookup_context.dewy" import (ci decl_in_prelude rational_decl)
 from p"checker_type_entries.dewy" import (get_fn_inst)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (capture_value)
 from p"mut_widen.dewy" import (mut_widen_wrap)
 
+from p"exact_extrema.dewy" import (exact_extremum)
 from p"node_store.dewy" import (node_aux2 node_mod node_op node_with_aux2)
 from p"call_wait_inference.dewy" import (call_waits)
 from p"checker_state.dewy" import (mut_widen_decls mut_widen_places live_body_indexes decl_mono_enabled cd_fast_member_ok cd_str_sets_any psite_note psite_note_slow live_psite_fn cac_fast_ready cac_fast_ref_self cac_fast_total_dict cx_fast_inst)
@@ -19,8 +20,7 @@ from p"value_binder_calls.dewy" import (bound_array_literal bound_literal bound_
 from p"expr.dewy" import (setting_site rational_module_found exact_named call_targs CallFailure AUX2_PARTIAL place_method dewy_literal_method_name)
 from p"call_argument_checks.dewy" import (call_decl_checks call_map_candidate call_note_contracts call_reject_candidate comprehension_settle match_type unnamed)
 from p"rational_lookup.dewy" import (exact_family_name)
-from p"literal_context.dewy" import (finalize_literal is_lit lit_default)
-from p"literal_number_forms.dewy" import (decimal_literal_tree number_literal_tree)
+from p"literal_context.dewy" import (is_lit lit_default)
 from p"argument_order.dewy" import (exact_args rest_inst_binds)
 from p"rational_lookup.dewy" import (exact_members_for)
 from p"overload_diagnostics.dewy" import (cand_narrower generic_specificity written_int_param written_param_incompat call_tie_error)
@@ -614,38 +614,14 @@ rfc_divides=(args:array<int64>):>bool=>$unsafe {
     }
     false
 }
-# The prelude's `max(n 0.5)` of an integer or fraction and a decimal literal: the literal is
-# the exact fraction it is beside them in arithmetic, unless a float is wanted. The family with
-# its exact members then, or an empty array where the call stays as it is (decimals alone too:
-# `max(0.0 -0.0)` tells the zeros apart).
-rfc_exact_extremum=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord):>array<int64>=>$unsafe {
-    if not files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy or decls.length =? 0 or not decl_in_prelude(decls[0]) {return []}
-    if expected not=? 0 and tkind(representation_type(prune(expected))) =? 'float_' {return []}
-    check_args_untyped(args)
-    let decimal=false
-    let other=false
-    loop a in args {
-        if decimal_literal_tree(a) {
-            decimal=true
-            continue
-        }
-        other=true
-        if number_literal_tree(a) {continue}
-        let t=representation_type(prune(ntype(a)))
-        if t not=? T_MATH_INT and tkind(t) not=? 'int_' and not bundled_rational_type(t) and not bundled_word_rational_type(t) {return []}
-    }
-    if not decimal or not other {return []}
-    loop a in args {if decimal_literal_tree(a) {finalize_literal(a);}}
-    exact_members_for(decls name args true)
-}
 resolve_fn_call_inner=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord=0 ufcs:bool=false):>CRWord=>$unsafe {
     let n_args=CRWord(args.length)
     if decls.length >? 1 and closure =? 0 and n_args >? 0 and (refine_active or cd_str_sets_any or not cd_fast_member_ok) {
         let dispatched=call_value_dispatch(n name decls args expected)
         if dispatched >=? 0 {return dispatched}
     }
-    if (n_args =? 2 or n_args =? 3) and (name =? ci(44 "min") or name =? ci(45 "max")) {
-        let exact=rfc_exact_extremum(n name decls args expected)
+    if (n_args =? 2 or n_args =? 3) and (name =? ci(44 "min") or name =? ci(45 "max") or name =? ci(64 "clamp")) {
+        let exact=exact_extremum(n name decls args expected)
         if exact.length >? 0 {return rfc_exact_family_slow(n name exact args expected closure ufcs)}
     }
     if rational_module_found >=? 0 {
@@ -937,10 +913,6 @@ rfc_wide_extremum=(n:CRWord name:CRWord cands:array<Cand> best:CRWord):>CRWord=>
     }
     best
 }
-# A declaration of the bundled rational's module.
-rfc_exact_member=(d:CRWord):>bool=>$unsafe {
-    rational_module_found >=? 0 and d >? 0 and CRWord(node_mod(nodes.ptr[d].op_ext)) =? rational_module_found
-}
 rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:Cand @nfit:CRWord ufcs:bool=false):>CRWord=>$unsafe {
     if n <? 0 {return rfc_pick_best(0 name args @cands @first @nfit ufcs)}
     # (`x.f()` finds f through the value first: a method of x's type that fits wins over a
@@ -998,13 +970,13 @@ rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:
             else if bc_gen =? cd_gen and decl_in_prelude(bc.decl) and not decl_in_prelude(cd.decl) {best=ci}
             else if bc_gen =? cd_gen and decl_in_prelude(bc.decl) and decl_in_prelude(cd.decl) and exact_args(cd) >? exact_args(bc) {best=ci}
             # (`max(1/3 100)`: the exact member that takes the fraction as it is)
-            else if rfc_exact_member(cd.decl) and rfc_exact_member(bc.decl) and exact_args(cd) >? exact_args(bc) {best=ci}
+            else if rational_decl(cd.decl) and rational_decl(bc.decl) and exact_args(cd) >? exact_args(bc) {best=ci}
             else if bc_gen and cd_gen and decl_in_prelude(bc.decl) =? decl_in_prelude(cd.decl) and generic_specificity(cd) >? generic_specificity(bc) {best=ci}
         }
     }
     # (`_:200` beside `code:int`, `'loud'` beside `string`: a tie the narrower member settles,
     # overload_diagnostics cand_narrower, D63)
-    if rfc_exact_member(cands.ptr[best].decl) {}
+    if rational_decl(cands.ptr[best].decl) {}
     else if not decl_in_prelude(cands.ptr[best].decl) {
         # (the rest of a run-time choice, call_value_dispatch, is the wide member's)
         let wide=value_dispatched.length >? 0 and value_dispatched.has(n)

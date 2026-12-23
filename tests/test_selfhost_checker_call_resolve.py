@@ -100,6 +100,7 @@ comprehension_settle = (xs: int[]) -> bool:
     events.push("settle")
     true
 decl_in_prelude = (d: int) -> bool: node_mod(nodes[d].op_ext) != 0
+rational_decl = (d: int) -> bool: false
 exact_args = (cd: Cand) -> int: int(nodes[cd.decl].ival)
 call_map_candidate = (d: int, xs: int[], cd: mut Cand, kinds: int[], ufcs: bool, recv: mut bool, failure: mut CallFailure) -> bool:
     cd.missing = true
@@ -361,6 +362,7 @@ JO_RESOLVE['types.jo'] += 'mk_var = () -> int: 0\n'
 JO_RESOLVE['expr.jo'] += 'nd_elem = (t: int) -> int: 0\nis_gpu_array = (t: int) -> bool: false\n'
 JO_RESOLVE['util.jo'] += 'name_of = (n: int) -> str: ""\nnames: str[] = [""]\nintern = (s: str) -> int: 0\nutil_name_find = (s: str) -> int: -1\npath_eq_lib = (p: str, d: str, s: str) -> bool: p == d + s\n'
 JO_RESOLVE['numeric_library_types.dewy'] = 'is_nd=(t:int64):>bool=>false\nis_packed_nd=(t:int64):>bool=>false\npacked_nd_pack=(t:int64):>int64=>0\n'
+JO_RESOLVE['exact_extrema.dewy'] = 'exact_extremum=(n:int64 name:int64 ds:array<int64> xs:array<int64> expected:int64):>array<int64>=>[]\n'
 JO_RESOLVE['unit_ops.dewy'] = 'from p"driver.jo" import quantity\nresolve_quantity_type=(n:int64):>int64=>quantity(n)\nquantity_gpu_upload_spec=(et0:int64 pos:int64):>array<int64>=>[0 0]\n'
 DOUBLES_RESOLVE = {**DOUBLES, 'checker_call_queries': {
     'dewy': DOUBLES['checker_call_queries']['dewy'] + (
