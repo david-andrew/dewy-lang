@@ -38,3 +38,45 @@ main = () => {{
 }}
 '''
     assert outputs(compiler, tmp_path, 'writer', source) == [['a1b2c3']] * 3
+
+
+# A drop hook, and the cleanup of a generator dropped before its end, write what they write
+# without a call that names them.
+HOOKED = '''
+let gs:array<string> = ["a{1}" "b{2}" "c{3}"]
+T = type of [id:int64
+    $__drop__ = ():>void => { gs = [] }
+]
+H:type = [a:string t:T]
+make = (n:int64):>T => T[n]
+steps = ():>generator<int64> => lazy {
+    defer { gs = [] }
+    1
+    2
+}
+held = ():>generator<int64> => lazy { let q = T[1]; 1  q.id }
+drops = ():>void => { let q = T[1] }
+nests = ():>void => { let h = H["x" T[2]]; if h.t.id >? 4 { printl(h.a) } }
+read = (xs:array<string>):>string => { drops(); let t = ""; loop x in xs { let z = "k{t}"; t = "{t}{x}" }; t }
+nested = (xs:array<string>):>string => { nests(); let t = ""; loop x in xs { let z = "k{t}"; t = "{t}{x}" }; t }
+place = (@xs:array<string>):>string => { let t = ""; loop x in xs { drops(); let z = "k{t}"; t = "{t}{x}" }; t }
+main = () => {
+    let t = ""
+    %s
+    printl(t)
+}
+'''
+
+
+@pytest.mark.parametrize('body', [
+    'loop x in gs { drops(); let z = "k{t}"; t = "{t}{x}" }',
+    'loop x in gs { let q = T[1]; let z = "k{t}"; t = "{t}{x}" }',
+    'loop x in gs { let i = make(2).id; let z = "k{t}"; t = "{t}{x}" }',
+    't = read(gs)',
+    't = nested(gs)',
+    't = place(@gs)',
+    'let g = steps(); loop v in g {break}; loop x in gs { g = steps(); let z = "k{t}"; t = "{t}{x}" }',
+    'let g = held(); loop v in g {break}; loop x in gs { g = held(); let z = "k{t}"; t = "{t}{x}" }',
+])
+def test_global_written_by_a_hook(compiler, tmp_path, body):
+    assert outputs(compiler, tmp_path, 'hooked', HOOKED % body) == [['a1b2c3']] * 3

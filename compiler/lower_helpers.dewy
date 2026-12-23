@@ -8,7 +8,7 @@ from p"lower_scalars.dewy" import (vec_comps)
 from p"lower_storage.dewy" import (V rc_assume_mt rc_assume_st release_expanded st_rc_only arr_len blk box_val br_to brif_to copy_at drop_at els endc env_guard env_guarded field_store_type hdr_load hdr_store iff is_shared load_val lop new_temp opt_has opt_value own release ret_vt retain retain_elems store_type store_val vc vt_of)
 from p"lower_analysis.dewy" import (fn_writes)
 from p"checks_thin_expr.dewy" import (copy_has_generator)
-from p"lower.dewy" import (BOX_HDR VC_AGG VC_FLT VC_INT Val ctl hk_key lfuncs opt_release value_member_cache)
+from p"lower.dewy" import (BOX_HDR VC_AGG VC_FLT VC_INT Val ctl hk_key lfuncs opt_release teardown_cache value_member_cache)
 from p"check.dewy" import (FK_PARTIAL LF_ASSIGNED LF_EXPOSED LF_VALUECAP fns locals prelude syms target_wasm value_equal_fns value_hash_fns)
 from p"ir.dewy" import (M_FLOAT VI VS ir ir_cold mulh_ok)
 from p"types.dewy" import (T_MATH_INT T_STR fields prune secrets_seen ptr_size struct_targ structs targ telem tkind tsize types variants)
@@ -20,9 +20,11 @@ from p"util.dewy" import (files intern pos_file)
 from p"diagnostic_exit.dewy" import (ice)
 from p"checks_thin_expr.dewy" import (is_fn_type)
 from p"ast.dewy" import (NF_EXTERN has_flag kid nkids nodes)
-from p"ownership.dewy" import (ownership_copies ownership_moves)
+from p"ownership.dewy" import (owner_map_copies ownership_copies ownership_decls ownership_moves)
+from p"type_constructors.dewy" import (tb_generators_seen)
+from p"checker_generators.dewy" import (gen_type_contains)
 from p"ownership_lower.dewy" import (helper_capture_drop owner_begin owner_element_drop owner_end owner_forget_slot owner_hook_into owner_register owner_stride owner_value)
-from p"ownership_types.dewy" import (ownership_callable_cap ownership_copyable ownership_inline ownership_type)
+from p"ownership_types.dewy" import (ow_field_types ow_representation ow_variant_types ownership_callable_cap ownership_copyable ownership_inline ownership_type)
 from p"units.dewy" import (quantity_base)
 from p"ir_builders.dewy" import (e_addi e_bin e_call e_call0 e_call1 e_call2 e_calli e_copy e_fconst e_iconst e_load e_mov e_ret e_slot e_store e_zero emit vreg)
 from p"arena_ops.dewy" import (helper_promote)
@@ -433,6 +435,40 @@ value_helper_calls=(n:LHWord):>array<int64>=>$unsafe {
     }
     if t =? 0 {return []}
     return helper_value_members(t hashing)
+}
+# The hooks that may run where a value of type t ends, is replaced, copied or moved; -1 for
+# code no list names (a generator's cleanup, a closure's captures). Empty for a type without
+# them. Cached per type, O(component types) once.
+value_teardown_calls=(t0:LHWord):>array<int64>=>$unsafe {
+    if t0 <=? 0 or ownership_decls.length =? 0 and not tb_generators_seen {return []}
+    if tb_generators_seen and gen_type_contains(t0) {return [-1]}
+    if not ownership_type(t0) {return []}
+    let key=prune(t0)
+    let cached=teardown_cache.get(key)
+    if cached not=? none {return cached}
+    let out:array<int64>=[]
+    let pending=[key]
+    let seen:dict<int64 bool>=dict<int64 bool>()
+    loop pending.length >? 0 {
+        let t=LHWord(ow_representation(pending.pop()))
+        if seen.has(t) {continue}
+        seen[t]=true
+        let k=types.ptr[t].kind
+        if ownership_callable_cap(t) not=? 0 {out.push(-1)}
+        else if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'box' {pending.push(LHWord(types.ptr[t].elem))}
+        else if k =? 'enum_' {loop ft in ow_variant_types(t) {pending.push(ft)}}
+        else if k =? 'struct_' or k =? 'tuple' {
+            if k =? 'struct_' {
+                loop f in [LHWord(structs.ptr[LHWord(types.ptr[t].st)].drop_fn) ownership_copies.get(t) ?? 0 ownership_moves.get(t) ?? 0 owner_map_copies.get(t) ?? 0] {
+                    if f >? 0 and not out.contains(f) {out.push(f)}
+                }
+            }
+            loop ft in ow_field_types(t) {pending.push(ft)}
+        }
+        else if k =? 'fn_' or k =? 'callable' {out.push(-1)}
+    }
+    teardown_cache[key]=out
+    return out
 }
 helper_value_snapshot=(t:LHWord source:LHWord):>LHWord=>$unsafe {
     let result=e_slot(new_temp(t))
