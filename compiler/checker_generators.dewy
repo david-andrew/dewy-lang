@@ -1191,6 +1191,9 @@ GenFuseSource:type=[
     factory_fn:int64=0  # FK_NORMAL factory instance (if kind == 1)
     cap_fused:array<int64>=[]
     cap_exprs:array<int64>=[]
+    # The capture each of a call's arguments goes into, -1 for one the body never uses: every
+    # argument is evaluated, in the order written.
+    arg_caps:array<int64>=[]
 ]
 
 GenFuseWhileInfo:type=[
@@ -1908,7 +1911,11 @@ gen_fuse_resolve_source=(@plan:GenFusePlan ok_src:dict<int64 int64> @resolved:di
     let fused:array<int64>=[]
     let exprs:array<int64>=[]
     let next_active=[active_fns... fp]
-    if src.factory_fn >? 0 {next_active.push(src.factory_fn)}
+    let arg_caps:array<int64>=[]
+    if src.factory_fn >? 0 {
+        next_active.push(src.factory_fn)
+        arg_caps=fill(-1 fns.ptr[src.factory_fn].params.length)
+    }
 
     loop ci in [0..ncaps) {
         let cap=fns.ptr[fp].caps.ptr[ci]
@@ -1925,6 +1932,7 @@ gen_fuse_resolve_source=(@plan:GenFusePlan ok_src:dict<int64 int64> @resolved:di
         } else {
             let pi=gen_fuse_factory_param_idx(src.factory_fn GenWord(cap.outer))
             arg_e=kid(src.node pi)
+            if pi >=? 0 and pi <? arg_caps.length {arg_caps[pi]=ci}
             if types.ptr[t].kind =? 'generator' {
                 if nodes.ptr[arg_e].kind =? 'ident' and nodes.ptr[arg_e].aux =? int32(1) {
                     let al=GenWord(nodes.ptr[arg_e].sym)
@@ -1946,6 +1954,7 @@ gen_fuse_resolve_source=(@plan:GenFusePlan ok_src:dict<int64 int64> @resolved:di
     }
     plan.pool[sidx].cap_fused=fused
     plan.pool[sidx].cap_exprs=exprs
+    plan.pool[sidx].arg_caps=arg_caps
 }
 
 gen_fuse_plan=(f:GenWord):>GenFusePlan=>$unsafe {

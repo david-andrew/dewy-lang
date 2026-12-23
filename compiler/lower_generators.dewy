@@ -14,7 +14,7 @@ from p"lower.dewy" import (HK LF_ELEMENTVIEW LF_HELDVIEW LoopInfo VC_AGG VC_FLT 
 from p"lower_analysis.dewy" import (may_write_root mentions_local write_root)
 from p"lower_group.dewy" import (emit_scope_exit gen_borrowed gen_block_stmts gen_expr gen_match_test gen_owned gen_place gen_stmt local_place place_loop_check scope_pop)
 from p"lower_helpers.dewy" import (drop_embedded field_list helper_params)
-from p"lower_primitives.dewy" import (e_call_nr1 e_daddr e_faddr lf_helper rt str_data tuple_off)
+from p"lower_primitives.dewy" import (call_eval_order e_call_nr1 e_daddr e_faddr lf_helper rt str_data tuple_off)
 from p"lower_scalars.dewy" import (stepped_done)
 from p"proof_check.dewy" import (proof_check proof_static proof_violation)
 from p"lower_storage.dewy" import (V arr_len blk borrow br_to brif_to cell_place check_cell_type drop_at drop_held els endc iff is_shared load_val lop new_cell new_temp opt_has opt_value own read_place release retain scope_add_local scope_push stmt_begin stmt_end store_type store_val vc vt_of write_place zero_declare)
@@ -1841,6 +1841,29 @@ gen_fuse_prepare=(f:LGnWord):>void=>$unsafe {
     }
 }
 
+# Evaluate what goes into capture ci of a fusable source: a slot, or a source of its own.
+gen_fuse_eval_cap=(src:GenFuseSource ci:int64 arg_e:LGnWord):>GenFuseSlot=>$unsafe {
+    let child_idx=src.cap_fused[ci]
+    if child_idx >=? 0 {
+        if not gen_fuse_prepared[child_idx] {gen_fuse_eval_source(child_idx)}
+        return GenFuseSlot[]
+    }
+    let t=store_type(LGnWord(fns.ptr[src.fn_inst].caps.ptr[ci].inner))
+    let val=own_at(arg_e gen_expr(arg_e) t)
+    let sl=new_slot(max(tsize(t) 8) max(talign(t) 8))
+    store_val(t e_slot(sl) 0 val.v);
+    # The declaration owns each capture until an executed pull
+    # transfers it. A consumer in a sibling branch may never run.
+    # Use the same scope cleanup as a named local, including jumps
+    # from later arguments. One hidden local per managed capture.
+    if is_managed(t) {
+        let l=locals.length
+        locals.push(Local[type=LGnI32(t) owner=LGnI32(cur_fn) offset=LGnI32(sl)])
+        scope_add_local(l);
+    }
+    GenFuseSlot[sl t]
+}
+
 # Recursively evaluate captures/arguments of a fusable generator source into stack slots / child sources.
 gen_fuse_eval_source=(sidx:int64):>void=>$unsafe {
     if gen_fuse_prepared[sidx] {return}
@@ -1848,33 +1871,19 @@ gen_fuse_eval_source=(sidx:int64):>void=>$unsafe {
     let fp=src.fn_inst
     let ncaps=fns.ptr[fp].caps.length
     let slots:array<GenFuseSlot>=[]
-    let cap_ids:array<int64>=if src.kind =? 0 {copy_capture_ids(src.lazy_node)} else {[]}
-
-    loop ci in [0..ncaps) {
-        let cap=fns.ptr[fp].caps.ptr[ci]
-        let inn_l=LGnWord(cap.inner)
-        let t=store_type(inn_l)
-        let child_idx=src.cap_fused[ci]
-        if child_idx >=? 0 {
-            if not gen_fuse_prepared[child_idx] {
-                gen_fuse_eval_source(child_idx)
+    loop _i in [0..ncaps) {slots.push(GenFuseSlot[])}
+    if src.kind =? 0 {
+        let cap_ids=copy_capture_ids(src.lazy_node)
+        loop ci in [0..ncaps) {slots[ci]=gen_fuse_eval_cap(src ci cap_ids.ptr[ci])}
+    } else {
+        loop ai in call_eval_order(src.node) {
+            let ci=src.arg_caps[ai]
+            let arg_e=LGnWord(kid(src.node ai))
+            if ci >=? 0 {slots[ci]=gen_fuse_eval_cap(src ci arg_e)}
+            else if not (nodes.ptr[arg_e].kind =? 'ident' and nodes.ptr[arg_e].aux =? int32(1)) {
+                # (an argument the generator never uses)
+                borrow(gen_expr(arg_e) prune(ntype(arg_e)));
             }
-            slots.push(GenFuseSlot[])
-        } else {
-            let arg_e:LGnWord=if src.kind =? 0 {cap_ids.ptr[ci]} else {src.cap_exprs[ci]}
-            let val=own_at(arg_e gen_expr(arg_e) t)
-            let sl=new_slot(max(tsize(t) 8) max(talign(t) 8))
-            store_val(t e_slot(sl) 0 val.v);
-            # The declaration owns each capture until an executed pull
-            # transfers it. A consumer in a sibling branch may never run.
-            # Use the same scope cleanup as a named local, including jumps
-            # from later arguments. One hidden local per managed capture.
-            if is_managed(t) {
-                let l=locals.length
-                locals.push(Local[type=LGnI32(t) owner=LGnI32(cur_fn) offset=LGnI32(sl)])
-                scope_add_local(l);
-            }
-            slots.push(GenFuseSlot[sl t])
         }
     }
     gen_fuse_slots[sidx]=slots

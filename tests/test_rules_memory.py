@@ -1721,6 +1721,23 @@ go=():>void=>{ printl"{walk()}" let r=fail() if r is? Er {printl(r.m)} }
 main=()=>{ go() let before=alloc_count() go() printl"{alloc_count() =? before}" }
 '''
 
+# compiler/checker_generators.dewy, compiler/effect_scan.dewy: a generator run inside its loop
+# evaluates every argument once, in the order written, one its body never uses as well
+PROGRAMS += r'''
+### generator-arguments-in-order = arg 1 / arg 2 / arg 3 / 3 / 1 / arg 1 / arg 2 / arg 3 / arg 4 / arg 5 / 5 / 3 / 4 / 1 / 4 / b / 2 / arg 6 / arg 7 / 6 / 7
+say=(n:int64):>int64=>{ printl"arg {n}" n }
+pair=(a:int64 _b:int64 c:int64):>generator<int64> => lazy { loop _i in [0..1) {c a} }
+join=(items:generator<int64> a:int64 b:int64):>generator<int64> => lazy { b loop x in items {x a} }
+ends=(rows:array<string> last:string):>generator<string> => lazy { loop _i in [0..1) { last "{rows.length}" } }
+main=()=>{
+  loop y in pair(say(1) say(2) say(3)) {printl(y)}
+  loop y in join(pair(say(1) say(2) say(3)) say(4) say(5)) {printl(y)}
+  let rows=["a" "b"]
+  loop y in ends(rows rows.pop()) {printl(y)}
+  loop y in pair(c=say(6) _b=0 a=say(7)) {printl(y)}
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
