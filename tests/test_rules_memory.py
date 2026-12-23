@@ -1702,6 +1702,25 @@ show=(g:generator<string|Er>):>void=>{ loop v in g { match v {s:string=>printl(s
 main=()=>{ show(sums(1)) show(sums(7)) loop v in sums(2) { match v {s:string=>printl(s) e:Er=>printl(e.m)} } printl"{made - gone}" }
 '''
 
+# compiler/lower_generators.dewy: a loop over a generator inside a loop over the same generator, left
+# by a return, drops what each of the two keeps and runs each one's defer with its own values
+PROGRAMS += r'''
+### generator-loops-nested-in-themselves = r1 [id=2 text="r2"] / r1 [id=2 text="r2"] / r1 [id=3 text="r3"] / done r2 2 / done r1 1 / 7 / done r4 4 / done r1 1 / no 4 / r1 [id=2 text="r2"] / r1 [id=2 text="r2"] / r1 [id=3 text="r3"] / done r2 2 / done r1 1 / 7 / done r4 4 / done r1 1 / no 4 / true
+from p"@lib/core/rt.jo" import alloc_count
+Row:type=[id:int64 text:string]
+Er=type of error & [m:string]
+row=(n:int64):>Row=>Row[n "r{n}"]
+rows=(n:int64<n >=? 0 and n <? 100>):>generator<Row> => lazy { let w=row(n) defer {printl"done {w.text} {n}"} w loop i in [0..2) {row(n+i)} }
+take=(n:int64):>Row|Er=>if n >? 3 {Er["no {n}"]} else {row(n)}
+walk=():>int64|Er=>{
+  loop a in rows(1) { loop b in rows(2) { printl"{a.text} {take(b.id) or_throw}" if b.id =? 3 {return 7} } }
+  0
+}
+fail=():>int64|Er=>{ loop a in rows(1) { loop b in rows(4) { printl((take(b.id) or_throw).text) } } 0 }
+go=():>void=>{ printl"{walk()}" let r=fail() if r is? Er {printl(r.m)} }
+main=()=>{ go() let before=alloc_count() go() printl"{alloc_count() =? before}" }
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

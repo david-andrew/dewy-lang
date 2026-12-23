@@ -1787,6 +1787,15 @@ GenFuseSlot:type=[
     t:int64=0
 ]
 
+# A producer fused inside the consumer of the same producer (`loop a in g(1) { loop b in g(2) {...} }`):
+# its locals are given new places, and the scopes below `base` keep the ones in `outer`.
+GenFuseAgain:type=[
+    base:int64=0
+    outer:array<array<int64>>=[]
+]
+
+let gen_fuse_running:array<int64>=[]
+let gen_fuse_again:array<GenFuseAgain>=[]
 let gen_fuse_cur_plan:GenFusePlan=GenFusePlan[]
 let gen_fuse_slots:array<array<GenFuseSlot>>=[]
 let gen_fuse_prepared:array<bool>=[]
@@ -1801,6 +1810,8 @@ gen_fuse_reset=():>void=>{
     if gen_fuse_locals.length >? 0 {gen_fuse_locals.clear()}
     if gen_fuse_stack.length >? 0 {gen_fuse_stack=[]}
     if gen_fuse_brk_scopes.length >? 0 {gen_fuse_brk_scopes.clear()}
+    if gen_fuse_running.length >? 0 {gen_fuse_running=[]}
+    if gen_fuse_again.length >? 0 {gen_fuse_again=[]}
     if gen_rec_decls.length >? 0 {gen_rec_decls.clear()}
     if gen_rec_fors.length >? 0 {gen_rec_fors.clear()}
 }
@@ -1886,7 +1897,7 @@ gen_fuse_init_decl=(s:LGnWord):>bool=>$unsafe {
 gen_fuse_alloc_locals=(fp:LGnWord @saved:array<array<int64>>):>void=>$unsafe {
     # Save and allocate fresh local storage (vregs/stack slots) for all locals of `fp` in `cur_fn`.
     loop l in fns.ptr[fp].locals {
-        saved.push([l LGnWord(locals.ptr[l].flags) LGnWord(local_vreg(int64(l))) LGnWord(locals.ptr[l].offset) LGnWord(local_env_off(int64(l)))])
+        saved.push(gen_fuse_local_place(l))
         let fl=LGnWord(locals.ptr[l].flags)
         if fl & LF_ALIAS not=? 0 {continue}
         locals[l].flags=LGnI32(fl & ~LF_CAPTURE)
@@ -2000,6 +2011,15 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
 
     # Combined-header Point 1: run prefix clauses before entering the producer so an already-exhausted
     # prefix (e.g. `[0..0)`) exits immediately with zero pulls and registers any managed prefix locals once.
+    let running=gen_fuse_running.length
+    let again=fp in? gen_fuse_running
+    gen_fuse_running.push(fp)
+    if wi.partner_l >? 0 {
+        let right=LGnWord(gen_fuse_cur_plan.pool[gen_fuse_locals[wi.partner_l]].fn_inst)
+        again=again or right in? gen_fuse_running
+        gen_fuse_running.push(right)
+    }
+    if again {gen_fuse_again.push(GenFuseAgain[brk_scope saved])}
     if before_stmts.length >? 0 {
         loops=[saved_loops... LoopInfo[brk_lvl brk_lvl brk_scope saved_items saved_built]]
         loop bs in before_stmts {gen_stmt(bs);}
@@ -2030,6 +2050,8 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
     gen_fuse_brk_scopes.remove(brk_lvl);
     scope_pop();
     endc();
+    if again {gen_fuse_again.pop();}
+    gen_fuse_running.truncate(running)
 
     if not upstream {gen_fuse_finish_source(sidx)}
     if wi.partner_l >? 0 {gen_fuse_finish_source(gen_fuse_locals[wi.partner_l])}
@@ -2045,6 +2067,32 @@ gen_fuse_restore_locals=(saved:array<array<int64>>):>void=>$unsafe {
         locals[l].offset=LGnI32(sv[3])
         local_set_env_off(int64(l) int64(LGnI32(sv[4])))
     }
+}
+
+# Emit the exit of scope i, which holds locals of a producer that is fused again further in,
+# with the places they have there; false for a scope without such a producer inside it.
+gen_fuse_outer_exit=(i:int64 skip_local:int64 skip_local2:int64 popping:bool):>bool=>$unsafe {
+    let n=gen_fuse_again.length
+    loop n >? 0 and gen_fuse_again[n - 1].base >? i {n -= 1}
+    if n =? gen_fuse_again.length {return false}
+    let inner=gen_fuse_again
+    let undo:array<array<int64>>=[]
+    let k=inner.length - 1
+    loop k >=? n {
+        loop sv in inner[k].outer {undo.push(gen_fuse_local_place(sv[0]))}
+        gen_fuse_restore_locals(inner[k].outer)
+        k -= 1
+    }
+    gen_fuse_again.truncate(n)
+    emit_scope_exit(i skip_local skip_local2 popping);
+    gen_fuse_again=inner
+    undo.reverse()
+    gen_fuse_restore_locals(undo)
+    true
+}
+
+gen_fuse_local_place=(l:LGnWord):>array<int64>=>$unsafe {
+    [l LGnWord(locals.ptr[l].flags) LGnWord(local_vreg(int64(l))) LGnWord(locals.ptr[l].offset) LGnWord(local_env_off(int64(l)))]
 }
 
 gen_fuse_fold=(call:LGnWord):>LGnWord=>$unsafe {
