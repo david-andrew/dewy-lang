@@ -951,6 +951,43 @@ main = () => {
 }
 ''').replace('run = ', OWNER + 'run = ')
 
+# A key in a map literal is the one it had when read, whatever its value then does
+# (compiler/lower_group.dewy, compiler/x64_baseline.dewy).
+PROGRAMS += r'''
+### key-before-value = x1 z1 / w1 / 1 / y1 5 / 4 2 / x1 / m1 1 / m1 1
+$runtime_checks
+R:type = [s:string n:int64]
+P:type = [x:int64 y:int64]
+change = (@s:string):>string => {s = "q"; "c"}
+main = () => {
+    let k:int64 = 1
+    let s = "x{k}"
+    let a = [s -> {s = "q{k}"; "z{k}"}]
+    loop [key value] in a {printl("{key} {value}")}
+    let v = ["w{k}"]
+    let b = [v[0] -> {v = ["q{k}"]; "z{k}"}]
+    loop [key _] in b {printl(key)}
+    let j = k
+    let c = [j -> {j = 5; "z{k}"}]
+    loop [key _] in c {printl("{key}")}
+    let r = R["y{k}" 5]
+    let d = [r -> {r = R["q{k}" 6]; 1}]
+    loop [key _] in d {printl("{key.s} {key.n}")}
+    let p = P[4 2]
+    let e = [p -> {p = P[5 6]; 1}]
+    loop [key _] in e {printl("{key.x} {key.y}")}
+    let t = "x{k}"
+    let f = [t -> change(@t)]
+    loop [key _] in f {printl(key)}
+    let m = ["m{k}"]
+    let g = [m -> {m[0] = "q{k}"; 1}]
+    loop [key value] in g {printl("{key.get(0) ?? ""} {value}")}
+    let n = ["m{k}"]
+    let h = [n.get(0) ?? "" -> {n = []; 1}]
+    loop [key value] in h {printl("{key} {value}")}
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

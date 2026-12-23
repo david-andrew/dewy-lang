@@ -46,7 +46,7 @@ from p"integer_conversions.dewy" import (integer_constant)
 from p"ir.dewy" import (ir_lines ir_pos ir_positions)
 from p"ir_builders.dewy" import (ir_line_fill)
 from p"lower.dewy" import (BOX_HDR HK LF_ELEMENTVIEW LF_HELDVIEW LK_HELPER LK_INST VC_AGG VC_FLT VC_INT VC_VOID cur_fn global_off lfuncs lower_epoch mt_active_off once_slots ro_starts rodata stack_closure_passed)
-from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change consumed_waits copy_through fn_leaves_globals held_indices lpath_key lpath_root may_write_heap may_write_root mentions_local mut_alias_check mut_alias_check_span mut_place_waits place_text place_var place_waits same_var shares_mut_root write_root)
+from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change consumed_waits copy_through fn_leaves_globals held_indices lpath_key lpath_root map_key_waits may_write_heap may_write_root mentions_local mut_alias_check mut_alias_check_span mut_place_waits place_text place_var place_waits same_var shares_mut_root write_root)
 from p"lower_closure_borrow.dewy" import (closure_borrow_param)
 from p"lower_closures.dewy" import (closure_env_shareable env_layout spawn_owned_capture stack_closure_local)
 from p"lower_determinism.dewy" import (det_check)
@@ -5676,7 +5676,7 @@ bl_scan_node_slow=(e:BlWord):>bool=>$unsafe {
                 let p=kid(e i)
                 let ka:BlWord=BlWord(nodes.ptr[p].a)
                 let vb:BlWord=BlWord(nodes.ptr[p].b)
-                if ck and not bl_copy_own_ok(ka  kt0) {return false}
+                if ck and not bl_copy_own_ok(ka  kt0) or map_key_waits(p) {return false}
                 if cv2 and not bl_copy_own_ok(vb  vt0) {return false}
                 bl_scan_push(vb)
                 bl_scan_push(ka)
@@ -14238,6 +14238,7 @@ bl_eval_map_lit=(e:BlWord):>void=>$unsafe {
         let cv2=copies_on and copy_consumes(f  2)
         loop i in [0..nk) {
             let p=kid(e i)
+            if bl_sp_mode and map_key_waits(p) {bl_bail=true; return}
             let tm=bl_temps_n
             let sm=bl_sp
             let koff=bl_tmp_alloc(8)
