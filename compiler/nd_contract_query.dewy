@@ -55,6 +55,13 @@ fact_nd_classify_file=(fid:NdQueryWord):>uint8=>$unsafe {
     cls
 }
 
+# Elements whose order and sums are the compiler's own: a record's `__lt__` or `__add__` is the
+# program's code, which may write anything.
+nd_ordered_elem=(t:int64):>bool=>$unsafe {
+    let k=tkind(representation_type(t))
+    k =? 'int_' or k =? 'float_' or k =? 'bool_' or k =? 'str_' or k =? 'quantity' or bundled_rational_type(t)
+}
+
 # Memoize the class by function instance, including negative answers.
 nd_query_call=(n:NdQueryWord):>int64=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return 0}
@@ -283,7 +290,7 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
         if nkids(n) not=? 2 or not is_nd_jo {return 0}
         let input=representation_type(ntype(kid(n 0)))
         if not is_nd(input) or not is_int(representation_type(ntype(kid(n 1)))) {return 0}
-        if not effect_share(nd_elem(input)) {return 0}
+        if not nd_ordered_elem(nd_elem(input)) {return 0}
         if ownership_decls.length not=? 0 and ownership_fact_type(input) {return 0}
         return kind
     }
@@ -314,14 +321,14 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
         if nkids(n) not=? 1 or not is_nd_jo {return 0}
         let a=representation_type(ntype(kid(n 0)))
         if tkind(a) not=? 'array' or tkind(representation_type(ntype(n))) not=? 'array' {return 0}
-        if kind =? 22 and (not effect_share(telem(a)) or ownership_decls.length not=? 0 and ownership_fact_type(a)) {return 0}
+        if kind =? 22 and (not nd_ordered_elem(telem(a)) or ownership_decls.length not=? 0 and ownership_fact_type(a)) {return 0}
         return kind
     }
     if kind =? 23 {
         if nkids(n) not=? 1 or not is_nd_jo {return 0}
         let a=representation_type(ntype(kid(n 0)))
         if tkind(a) not=? 'array' or not is_int(representation_type(ntype(n))) {return 0}
-        if not effect_share(telem(a)) or ownership_decls.length not=? 0 and ownership_fact_type(a) {return 0}
+        if not nd_ordered_elem(telem(a)) or ownership_decls.length not=? 0 and ownership_fact_type(a) {return 0}
         return kind
     }
     if kind =? 12 and nkids(n) =? 1 {

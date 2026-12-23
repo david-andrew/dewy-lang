@@ -402,3 +402,23 @@ main = () => { run([V[[1 2]] V[[3]] V[[4 5 6]]]) }
 '''.replace('WAY', way)
     expected = {'y': '[3]', 'm': '[456]', 's': '3'}['y' if 'ys.sort' in way else 'm' if 'max' in way else 's']
     assert [''.join(x) for x in outputs(compiler, tmp_path, 'total', source)] == [expected] * 3
+
+
+# `argmax` and `argsort` of records run the program's `__lt__`, which was taken to write nothing.
+@pytest.mark.parametrize('call', ['q.argmax', 'q.argmin', 'q.argsort.length'])
+def test_order_of_records_may_write(compiler, tmp_path, call):
+    source = '''
+V:type = [v:int64]
+let gs:array<int64> = [1 2 3]
+LESS
+run = (q:array<V>):>void => { if gs.length >? 2 { let at = CALL; printl(gs[2] + at) } }
+main = () => { run([V[2] V[1]]) }
+'''.replace('CALL', call)
+    built = build(compiler, tmp_path, 'writes', source.replace('LESS', '__lt__ = (a:V b:V):>bool => { gs = []; a.v <? b.v }'))
+    assert built.returncode != 0 and 'cannot prove' in built.stderr, built.stderr
+    # (a sort of records by any order keeps nothing about a global: the test is made after it)
+    fine = source.replace('LESS', '__lt__ = (a:V b:V):>bool => a.v <? b.v')
+    if 'argsort' in call:
+        fine = fine.replace('if gs.length >? 2 { let at = q.argsort.length; ', 'let at = q.argsort.length; if gs.length >? 2 { ')
+    at = {'q.argmax': '3', 'q.argmin': '4', 'q.argsort.length': '5'}[call]
+    assert outputs(compiler, tmp_path, 'reads', fine) == [[at]] * 3
