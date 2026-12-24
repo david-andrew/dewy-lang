@@ -819,7 +819,9 @@ gl_library_math=(nm:string t:GlslStmtWord pos:GlslStmtWord):>string=>$unsafe {
     }
     let vec=is_vec(t)
     let one=if types.ptr[t].kind =? 'int_' or (vec and types.ptr[t].sign) {"int"} else {"float"}
-    if gl_first("lib_clamp_{one}") {gl_decls.push("{one} sl_clamp({one} x, {one} lo, {one} hi) \{\n    return x < lo ? lo : x > hi ? hi : x;\n}\n")}
+    # (Mesa makes its own clamp of the two choices, which turns a NaN into a bound)
+    let kept=if one =? "float" {"isnan(x) ? x : "} else {""}
+    if gl_first("lib_clamp_{one}") {gl_decls.push("{one} sl_clamp({one} x, {one} lo, {one} hi) \{\n    return {kept}x < lo ? lo : x > hi ? hi : x;\n}\n")}
     if vec {
         let ty=gl_type(t pos)
         if gl_first("lib_clamp_{ty}") {
